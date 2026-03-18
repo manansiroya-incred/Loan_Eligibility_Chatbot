@@ -1,0 +1,370 @@
+/* ═════════════════════════════════════════════════════════════════════════
+   InCred Loan Eligibility Chatbot — Streamlit custom CSS
+   Injected via st.markdown(unsafe_allow_html) in app.py
+   ═════════════════════════════════════════════════════════════════════════ */
+
+/* ── Root variables ────────────────────────────────────────────────────── */
+:root {
+    --incred-primary: #1B3A6B;
+    --incred-primary-light: #2A5298;
+    --incred-accent: #F7941D;
+    --incred-green: #28A745;
+    --incred-red: #DC3545;
+    --incred-yellow: #FFC107;
+    --incred-bg: #F4F6FA;
+    --incred-card-bg: #FFFFFF;
+    --incred-text: #1E1E1E;
+    --incred-text-muted: #6C757D;
+    --incred-border: #DEE2E6;
+    --incred-bot-bubble: #E8EDF5;
+    --incred-user-bubble: #1B3A6B;
+    --chat-max-width: 780px;
+}
+
+/* ── Hide Streamlit defaults we don't need ─────────────────────────────── */
+#MainMenu { visibility: hidden; }
+footer { visibility: hidden; }
+header { visibility: hidden; }
+
+/* ── App-wide background ───────────────────────────────────────────────── */
+.stApp {
+    background-color: var(--incred-bg);
+}
+
+/* ── Chat container (centred, max-width, top-down flow) ──────────────── */
+.chat-container {
+    max-width: var(--chat-max-width);
+    margin: 0 auto;
+    padding: 1rem 0.75rem 2rem;
+}
+
+/* ── Bot message row (icon + bubble) ──────────────────────────────────── */
+.bot-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin: 0.4rem 0;
+}
+
+.bot-avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--incred-primary);
+    color: #FFFFFF;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1rem;
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+
+.bot-bubble {
+    background: var(--incred-bot-bubble);
+    color: var(--incred-text);
+    border-radius: 0 16px 16px 16px;
+    padding: 0.85rem 1.1rem;
+    max-width: 80%;
+    line-height: 1.5;
+    font-size: 0.95rem;
+}
+
+/* ── User message row (bubble + icon, right-aligned) ──────────────────── */
+.user-row {
+    display: flex;
+    justify-content: flex-end;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin: 0.4rem 0;
+}
+
+.user-avatar {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: var(--incred-accent);
+    color: #FFFFFF;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1rem;
+    flex-shrink: 0;
+    margin-top: 2px;
+}
+
+.user-bubble {
+    background: var(--incred-user-bubble);
+    color: #FFFFFF;
+    border-radius: 16px 0 16px 16px;
+    padding: 0.75rem 1.1rem;
+    max-width: 70%;
+    line-height: 1.5;
+    font-size: 0.95rem;
+}
+
+/* ── Edit button (appears after user answers) ─────────────────────────── */
+/* Streamlit renders the button as a full element; shrink it via container */
+div[data-testid="stButton"] button[kind="secondary"] {
+    font-size: 0.7rem !important;
+    padding: 0.15rem 0.5rem !important;
+    min-height: 0 !important;
+    height: auto !important;
+    line-height: 1.2 !important;
+    opacity: 0.5;
+    float: right;
+    margin-top: -0.3rem;
+}
+div[data-testid="stButton"] button[kind="secondary"]:hover {
+    opacity: 1;
+}
+
+/* ── Progress bar ─────────────────────────────────────────────────────── */
+.progress-bar-container {
+    max-width: var(--chat-max-width);
+    margin: 0 auto 0.5rem;
+    padding: 0 0.75rem;
+}
+
+.progress-bar-label {
+    font-size: 0.8rem;
+    color: var(--incred-text-muted);
+    margin-bottom: 0.25rem;
+}
+
+.progress-track {
+    height: 6px;
+    background: var(--incred-border);
+    border-radius: 3px;
+    overflow: hidden;
+}
+
+.progress-fill {
+    height: 100%;
+    background: var(--incred-primary);
+    border-radius: 3px;
+    transition: width 0.4s ease;
+}
+
+/* ── Loan-type selection cards ────────────────────────────────────────── */
+.loan-card-row {
+    display: flex;
+    gap: 1.25rem;
+    justify-content: center;
+    margin: 1.5rem 0;
+    flex-wrap: wrap;
+}
+
+.loan-card {
+    background: var(--incred-card-bg);
+    border: 2px solid var(--incred-border);
+    border-radius: 16px;
+    padding: 2rem 1.5rem;
+    width: 240px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.2s, box-shadow 0.2s, transform 0.15s;
+}
+
+.loan-card:hover {
+    border-color: var(--incred-primary);
+    box-shadow: 0 4px 16px rgba(27, 58, 107, 0.12);
+    transform: translateY(-2px);
+}
+
+.loan-card-icon {
+    font-size: 2.5rem;
+    margin-bottom: 0.75rem;
+}
+
+.loan-card-title {
+    font-size: 1.15rem;
+    font-weight: 600;
+    color: var(--incred-primary);
+    margin-bottom: 0.4rem;
+}
+
+.loan-card-desc {
+    font-size: 0.85rem;
+    color: var(--incred-text-muted);
+}
+
+/* ── Single-select buttons ────────────────────────────────────────────── */
+.select-btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.5rem;
+}
+
+.select-btn {
+    background: var(--incred-card-bg);
+    border: 1.5px solid var(--incred-border);
+    border-radius: 10px;
+    padding: 0.6rem 1.1rem;
+    font-size: 0.9rem;
+    color: var(--incred-text);
+    cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+}
+
+.select-btn:hover {
+    background: var(--incred-bot-bubble);
+    border-color: var(--incred-primary);
+}
+
+/* ── Yes / No buttons ─────────────────────────────────────────────────── */
+.yesno-row {
+    display: flex;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+}
+
+.yesno-btn {
+    flex: 1;
+    max-width: 180px;
+    padding: 0.65rem 0;
+    border-radius: 10px;
+    font-size: 0.95rem;
+    font-weight: 500;
+    text-align: center;
+    cursor: pointer;
+    border: 1.5px solid var(--incred-border);
+    background: var(--incred-card-bg);
+    transition: background 0.15s, border-color 0.15s;
+}
+
+.yesno-btn:hover {
+    border-color: var(--incred-primary);
+    background: var(--incred-bot-bubble);
+}
+
+/* ── Tenure suggestion panel ──────────────────────────────────────────── */
+.tenure-suggestion-card {
+    background: #FFF8E1;
+    border: 1.5px solid var(--incred-yellow);
+    border-radius: 12px;
+    padding: 1rem 1.25rem;
+    margin: 0.75rem 0;
+    max-width: 85%;
+}
+
+.tenure-suggestion-card p {
+    margin: 0 0 0.75rem;
+    font-size: 0.95rem;
+    line-height: 1.5;
+}
+
+.tenure-btn-row {
+    display: flex;
+    gap: 0.75rem;
+}
+
+.tenure-btn {
+    padding: 0.55rem 1.25rem;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    font-weight: 500;
+    cursor: pointer;
+    border: none;
+    transition: opacity 0.15s;
+}
+
+.tenure-btn:hover { opacity: 0.85; }
+
+.tenure-btn-yes {
+    background: var(--incred-primary);
+    color: #FFFFFF;
+}
+
+.tenure-btn-no {
+    background: var(--incred-border);
+    color: var(--incred-text);
+}
+
+/* ── Verdict card ─────────────────────────────────────────────────────── */
+.verdict-card {
+    background: var(--incred-card-bg);
+    border-radius: 16px;
+    padding: 1.5rem;
+    margin: 1rem 0;
+    max-width: 90%;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
+}
+
+.verdict-badge {
+    display: inline-block;
+    padding: 0.35rem 1rem;
+    border-radius: 20px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    letter-spacing: 0.3px;
+    margin-bottom: 0.75rem;
+}
+
+.verdict-approved  { background: #D4EDDA; color: #155724; }
+.verdict-review    { background: #FFF3CD; color: #856404; }
+.verdict-rejected  { background: #F8D7DA; color: #721C24; }
+
+.verdict-message {
+    font-size: 0.95rem;
+    line-height: 1.6;
+    color: var(--incred-text);
+    margin-bottom: 0.5rem;
+}
+
+.verdict-reasons {
+    margin-top: 0.75rem;
+    padding-left: 1.25rem;
+}
+
+.verdict-reasons li {
+    font-size: 0.88rem;
+    color: var(--incred-text-muted);
+    margin-bottom: 0.35rem;
+}
+
+/* ── Input panel (pinned bottom) ──────────────────────────────────────── */
+.input-panel {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: var(--incred-card-bg);
+    border-top: 1px solid var(--incred-border);
+    padding: 0.75rem 1rem;
+    z-index: 100;
+}
+
+.input-panel-inner {
+    max-width: var(--chat-max-width);
+    margin: 0 auto;
+}
+
+/* ── Slider tweaks ────────────────────────────────────────────────────── */
+.stSlider > div > div {
+    padding-top: 0 !important;
+}
+
+/* ── Currency input prefix ────────────────────────────────────────────── */
+.currency-label {
+    font-size: 0.8rem;
+    color: var(--incred-text-muted);
+    margin-bottom: 0.2rem;
+}
+
+/* ── Document upload area ─────────────────────────────────────────────── */
+.doc-upload-hint {
+    font-size: 0.8rem;
+    color: var(--incred-text-muted);
+    margin-top: 0.25rem;
+}
+
+/* ── V2 toggle placeholder (disabled) ─────────────────────────────────── */
+.v2-toggle {
+    opacity: 0.45;
+    pointer-events: none;
+    font-size: 0.75rem;
+    color: var(--incred-text-muted);
+    margin-top: 0.5rem;
+}

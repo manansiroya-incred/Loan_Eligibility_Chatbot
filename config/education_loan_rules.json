@@ -1,0 +1,55 @@
+{
+  "loan_type": "education_loan",
+  "product_limits": {
+    "min_amount": 50000,
+    "max_amount": 5000000,
+    "collateral_required_above": 15000000,
+    "assumed_interest_rate_pa": 0.11
+  },
+  "moratorium": {
+    "grace_period_months": 12,
+    "note": "Effective tenure = course duration in months + grace_period_months"
+  },
+  "verdict_thresholds": {
+    "approved_max_points": 2,
+    "review_max_points": 5
+  },
+  "tier1_rules": {
+    "min_student_age": 16,
+    "max_student_age": 35,
+    "min_coapplicant_income": 20000,
+    "min_cibil_floor": 650
+  },
+  "tier2_rules": {
+    "max_foir": 0.50,
+    "foir_borderline": 0.45,
+    "max_post_moratorium_obligations": 0.55,
+    "min_cibil_clean": 700,
+    "min_coapplicant_tenure_years": 2,
+    "min_student_marks_pct": 60,
+    "marks_borderline_pct": 50,
+    "max_active_loans_coapplicant": 3,
+    "active_loans_borderline": 4,
+    "max_course_duration_years": 7,
+    "min_course_duration_years": 1,
+    "min_address_duration_pass": "1_3_years",
+    "address_duration_borderline": "6_12_months"
+  },
+  "tier3_rules": {
+    "large_loan_no_collateral_threshold": 15000000,
+    "low_income_large_loan_income_threshold": 35000,
+    "low_income_large_loan_amount_threshold": 1000000,
+    "overseas_no_collateral_threshold": 2000000,
+    "coapplicant_retirement_age_threshold": 55,
+    "long_course_threshold_years": 4,
+    "high_foir_no_collateral_threshold": 0.40,
+    "multiple_dependants_min": 3,
+    "multiple_dependants_income_threshold": 40000,
+    "multiple_dependants_foir_threshold": 0.35
+  },
+  "penalty_points": {
+    "tier2_borderline": 1,
+    "tier2_fail": 2,
+    "tier3_triggered": 2
+  }
+}

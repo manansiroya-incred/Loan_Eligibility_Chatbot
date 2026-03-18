@@ -1,0 +1,58 @@
+{
+  "loan_type": "personal_loan",
+  "product_limits": {
+    "min_amount": 50000,
+    "max_amount": 4000000,
+    "min_tenure_months": 12,
+    "max_tenure_months": 60,
+    "assumed_interest_rate_pa": 0.14
+  },
+  "verdict_thresholds": {
+    "approved_max_points": 2,
+    "review_max_points": 5
+  },
+  "tier1_rules": {
+    "min_age": 21,
+    "max_age": 58,
+    "min_salary_salaried": 20000,
+    "min_income_self_employed": 25000,
+    "min_cibil_floor": 650,
+    "itr_required": true
+  },
+  "tier2_rules": {
+    "max_foir": 0.55,
+    "foir_borderline": 0.50,
+    "min_cibil_clean": 700,
+    "min_employment_tenure_months": 6,
+    "tenure_borderline_months": 3,
+    "min_total_experience_years": 2,
+    "min_business_vintage_years": 2,
+    "max_loan_to_income_ratio": 10,
+    "lti_borderline": 12,
+    "max_active_loans": 3,
+    "active_loans_borderline": 4,
+    "max_credit_enquiries_6m": 3,
+    "enquiries_borderline": 5,
+    "max_credit_card_utilisation": 0.75,
+    "utilisation_borderline": 0.90,
+    "min_address_duration_pass": "1_3_years",
+    "address_duration_borderline": "6_12_months"
+  },
+  "tier3_rules": {
+    "rented_dependants_income_threshold": 35000,
+    "rented_dependants_min": 2,
+    "self_employed_high_amount_threshold": 1000000,
+    "self_employed_vintage_threshold_years": 3,
+    "high_loan_cibil_threshold": 1500000,
+    "high_loan_cibil_min_score": 720,
+    "thin_file_max_history_months": 12,
+    "high_foir_rented_threshold": 0.45,
+    "age_tenure_max_age": 52,
+    "age_tenure_max_months": 36
+  },
+  "penalty_points": {
+    "tier2_borderline": 1,
+    "tier2_fail": 2,
+    "tier3_triggered": 2
+  }
+}
