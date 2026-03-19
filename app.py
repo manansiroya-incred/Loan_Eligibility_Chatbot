@@ -13,6 +13,7 @@ Session state is the single source of truth.
 All widget interactions use the callback pattern — no widget return values in conditionals.
 """
 
+import uuid
 import streamlit as st
 from pathlib import Path
 
@@ -22,6 +23,13 @@ from controller.flow_controller import (
     store_answer,
     get_config,
     MESSAGES,
+)
+from services.session_logger import (
+    init_db as _init_logging_db,
+    start_session as _start_session,
+    abandon_session as _abandon_session,
+    complete_session as _complete_session_db,
+    generate_session_report as _generate_report,
 )
 from ui.components import (
     render_input,
@@ -83,6 +91,8 @@ def _init_state():
         "doc_confirm_pending": False,
         "pending_doc_items": [],
         "doc_upload_processed": False,
+        # Session logging
+        "session_id": None,
     }
     for key, val in defaults.items():
         if key not in st.session_state:
@@ -90,6 +100,7 @@ def _init_state():
 
 
 _init_state()
+_init_logging_db()
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -174,6 +185,14 @@ def _apply_flow_event(event: dict):
         _add_verdict(rejection_obj)
         st.session_state["stage"] = "ended"
         st.session_state["current_question"] = None
+        # Log rejection as completed session
+        sid = st.session_state.get("session_id")
+        if sid:
+            try:
+                _complete_session_db(sid, "rejected", 0, event.get("rule_id"))
+                _generate_report(sid)
+            except Exception:
+                pass
 
     elif etype == "tenure_suggestion":
         st.session_state["tenure_suggestion_pending"] = True
@@ -239,6 +258,14 @@ def _process_pending_answer():
         if answer == "education_loan":
             st.session_state["applicant_data"]["student"] = {}
             st.session_state["applicant_data"]["co_applicant"] = {}
+        # Start logging session
+        sid = str(uuid.uuid4())
+        st.session_state["session_id"] = sid
+        st.session_state["applicant_data"]["_session_id"] = sid
+        try:
+            _start_session(sid, answer, "v1")
+        except Exception:
+            pass
         event = start_opening_batch(answer, st.session_state["applicant_data"])
         _apply_flow_event(event)
         return
@@ -251,7 +278,8 @@ def _process_pending_answer():
         _add_user_message(f"{answer} months")
         from controller.flow_controller import compute_verdict
         lt = st.session_state["loan_type"]
-        verdict_event = compute_verdict(lt, st.session_state["all_rule_results"])
+        verdict_event = compute_verdict(lt, st.session_state["all_rule_results"],
+                                       st.session_state["applicant_data"])
         _apply_flow_event(verdict_event)
         return
 
@@ -384,6 +412,13 @@ with st.sidebar:
 
     # ── Start Over ───────────────────────────────────────────────────────
     if st.button("Start over", key="sidebar_new_chat", use_container_width=True):
+        sid = st.session_state.get("session_id")
+        if sid:
+            try:
+                _abandon_session(sid)
+                _generate_report(sid)
+            except Exception:
+                pass
         for key in list(st.session_state.keys()):
             del st.session_state[key]
         st.rerun()
@@ -396,6 +431,11 @@ with st.sidebar:
     with v2_col2:
         st.toggle("V2", value=False, disabled=True, key="v2_toggle",
                   help="Gemini-assisted verdict (coming soon)")
+
+    # ── Session ID ────────────────────────────────────────────────────────
+    _sidebar_sid = st.session_state.get("session_id")
+    if _sidebar_sid:
+        st.caption(f"Session: `{_sidebar_sid[:8]}`")
 
     # ── How it works — per spec ──────────────────────────────────────────
     st.markdown("---")
@@ -559,6 +599,10 @@ elif st.session_state.get("tenure_suggestion_pending"):
     )
 
 elif stage in ("verdict", "ended"):
+    # Show report path if available
+    sid = st.session_state.get("session_id")
+    if sid:
+        st.caption(f"Session logged. Report: `data/reports/{sid}.md`")
     st.markdown("---")
     if st.button("Start a new check", key="restart"):
         for key in list(st.session_state.keys()):

@@ -22,6 +22,7 @@ A conversational loan eligibility assessment chatbot built for **InCred Finance*
 - [Edit Previous Answers](#edit-previous-answers)
 - [UI Components](#ui-components)
 - [Sidebar](#sidebar)
+- [Session Logging & Reports](#session-logging--reports)
 - [Customisation](#customisation)
 - [Tech Stack](#tech-stack)
 - [Version Roadmap](#version-roadmap)
@@ -46,6 +47,8 @@ A conversational loan eligibility assessment chatbot built for **InCred Finance*
 - **Address-based rules** — Residency stability scoring and cross-document name consistency checks
 - **Verdict cards** — Styled result cards for all outcomes (Approved, Under Review, Not Eligible) with human-readable reasons
 - **Sidebar** — Branding, Start Over, How It Works, session progress, document upload, V1/V2 toggle placeholder
+- **Session logging** — Every conversation persisted to SQLite: questions, answers, derived calculations (with inputs), rule evaluations (with exact values checked), batch summaries, and final verdict
+- **Markdown session reports** — Auto-generated per-session report showing the full audit trail: what was asked, what was answered, what was calculated, what each rule checked and why it passed/failed
 
 ---
 
@@ -107,7 +110,8 @@ Loan_Eligiiblity_Chatbot/
 │   └── flow_controller.py                 # Batch sequencing, derived calcs, rule evaluation
 ├── services/
 │   ├── __init__.py
-│   └── document_extractor.py              # Gemini API document extraction (POI/POA/income)
+│   ├── document_extractor.py              # Gemini API document extraction (POI/POA/income)
+│   └── session_logger.py                  # SQLite logging + Markdown report generator
 └── ui/
     ├── __init__.py
     ├── styles.css                          # Custom CSS (InCred branding, chat bubbles, edit buttons)
@@ -348,6 +352,57 @@ Thin bar at top: "Step 2 of 5 — Employment & income". Only shown for batches 1
 | Session Info | Current loan type + progress bar + step label |
 | Document Upload | File uploader (PNG/JPG/PDF) with Gemini extraction |
 | Footer | Version info |
+
+---
+
+## Session Logging & Reports
+
+Every chatbot conversation is fully persisted to a local SQLite database (`data/sessions.db`) and an auto-generated Markdown report (`data/reports/{session_id}.md`). The `data/` directory is gitignored.
+
+### Database Schema (5 tables)
+
+| Table | Content | Key Fields |
+|-------|---------|------------|
+| `sessions` | One row per conversation | session_id, loan_type, verdict, total_penalty_points, timestamps |
+| `question_answers` | Every Q&A | question_id, question_text, answer_value, answer_display, was_prefilled |
+| `derived_calculations` | Every computed value | calc_name (foir, proposed_emi, etc.), inputs (JSON), result |
+| `rule_evaluations` | Every rule check | rule_id, rule_name (human-readable), inputs_used (JSON with actual values checked), outcome, penalty_points, cumulative_points |
+| `batch_summaries` | Per-batch rollup | batch_number, rules_evaluated, tier1_failure, points_this_batch, batch_outcome |
+
+### Session Reports
+
+A Markdown report is automatically generated when a session ends (verdict or abandon). Each report contains:
+
+1. **Header** — Loan type, session ID, timestamps, final verdict, total penalty points
+2. **Per-batch sections** with:
+   - **Questions & Answers** table with source (Manual / Prefilled from document)
+   - **Derivations** table — calculation name, exact input values, computed result
+   - **Rules Evaluated** table — rule ID, human-readable description of what the rule checks, the exact applicant values that were evaluated, outcome (✅ Pass / ⚠️ Borderline / ❌ Fail / ⏭️ Skipped), penalty points
+   - **Batch Result** — continued / rejected / verdict reached
+3. **Verdict Summary** — penalty points breakdown, list of passed rules, list of skipped rules
+
+Example rule evaluation row in a report:
+
+| Rule ID | Rule Name | What Was Checked | Outcome | Points |
+|---|---|---|---|---|
+| PL-T2-04 | Employment tenure >= 6 months at current employer | current_employer_tenure=3_6_months | ⚠️ Borderline | +1 |
+| PL-T1-03 | Salaried income >= ₹20,000/month | net_monthly_salary=60000, threshold=20000 | ✅ Pass | 0 |
+
+### Querying the Database
+
+```bash
+# Open with any SQLite viewer, or via Python:
+python -c "
+import sqlite3
+con = sqlite3.connect('data/sessions.db')
+for row in con.execute('SELECT session_id, loan_type, final_verdict, total_penalty_points FROM sessions'):
+    print(row)
+"
+```
+
+### Session ID in UI
+
+The active session ID is shown in the sidebar (first 8 characters). On the verdict screen, the full report file path is displayed.
 
 ---
 

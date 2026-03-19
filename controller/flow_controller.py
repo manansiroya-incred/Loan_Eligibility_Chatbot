@@ -34,6 +34,14 @@ from engine.rules_engine import (
     get_suggestion,
     compute_final_verdict,
 )
+from services.session_logger import (
+    log_answer as _db_log_answer,
+    log_derived_calculation as _db_log_calc,
+    log_rule_evaluation as _db_log_rule,
+    log_batch_summary as _db_log_batch,
+    complete_session as _db_complete,
+    generate_session_report as _db_report,
+)
 from engine.calculators import (
     compute_foir,
     compute_proposed_emi,
@@ -111,6 +119,79 @@ def _get_batch_rules(loan_type: str) -> dict[int, list[str]]:
     return PL_BATCH_RULES if loan_type == "personal_loan" else EL_BATCH_RULES
 
 
+# Human-readable rule descriptions for reports
+RULE_DESCRIPTIONS: dict[str, str] = {
+    "PL-T1-01": "Age must be between 21 and 58",
+    "PL-T1-02": "Must have valid employment type",
+    "PL-T1-03": "Salaried income >= ₹20,000/month",
+    "PL-T1-04": "Self-employed income >= ₹25,000/month",
+    "PL-T1-05": "CIBIL score >= 650",
+    "PL-T1-06": "No active NPA on credit record",
+    "PL-T1-07": "No loan write-off or settlement",
+    "PL-T1-08": "Must be Indian resident",
+    "PL-T1-09": "Loan amount >= ₹50,000",
+    "PL-T1-10": "Loan amount <= ₹40,00,000",
+    "PL-T1-11": "City must be in serviceable locations",
+    "PL-T1-ITR": "ITR filed for last 2 financial years",
+    "PL-T2-01": "FOIR (existing EMIs / income) <= 55%",
+    "PL-T2-02": "Total obligations (existing + proposed EMI) <= 55% of income",
+    "PL-T2-03": "CIBIL score >= 700 for clean approval",
+    "PL-T2-04": "Employment tenure >= 6 months at current employer",
+    "PL-T2-05": "Total work experience >= 2 years",
+    "PL-T2-06": "Business vintage >= 2 years (self-employed)",
+    "PL-T2-07": "Salary / income consistency over past 6 months",
+    "PL-T2-08": "No EMI bounce in last 6 months",
+    "PL-T2-09": "Loan-to-income ratio <= 10x annual income",
+    "PL-T2-10": "Tenure within 12–60 months",
+    "PL-T2-11": "Active loans <= 3",
+    "PL-T2-12": "Credit enquiries <= 3 in last 6 months",
+    "PL-T2-13": "Credit card utilisation <= 75%",
+    "PL-T2-14": "Employer / business category risk",
+    "PL-T2-15": "Name consistency across uploaded documents",
+    "PL-T2-16": "Residency stability (time at current address)",
+    "PL-T3-01": "Rented + dependants >= 2 + income < ₹35,000",
+    "PL-T3-02": "Self-employed + vintage < 3 years + loan > ₹10,00,000",
+    "PL-T3-03": "Loan > ₹15,00,000 + CIBIL < 720",
+    "PL-T3-04": "Credit history < 12 months (thin file)",
+    "PL-T3-05": "Employment tenure < 3 months (hard reject)",
+    "PL-T3-06": "FOIR > 45% + rented + no owned property",
+    "PL-T3-07": "Age > 52 + tenure > 36 months (tenure suggestion)",
+    "EL-T1-01": "Student age between 16 and 35",
+    "EL-T1-02": "Confirmed admission offer required",
+    "EL-T1-03": "Institution must be UGC/AICTE recognised",
+    "EL-T1-04": "Co-applicant relationship valid",
+    "EL-T1-05": "Co-applicant income >= ₹20,000/month",
+    "EL-T1-06": "Loan amount >= ₹50,000",
+    "EL-T1-07": "Loan amount <= ₹50,00,000",
+    "EL-T1-08": "Co-applicant CIBIL >= 650",
+    "EL-T1-09": "No active NPA on co-applicant",
+    "EL-T1-10": "No write-off/settlement on co-applicant",
+    "EL-T1-11": "Co-applicant city must be in serviceable locations",
+    "EL-T2-01": "Co-applicant FOIR <= 50%",
+    "EL-T2-02": "Post-moratorium total obligations <= 55%",
+    "EL-T2-03": "Co-applicant CIBIL >= 700 for clean approval",
+    "EL-T2-04": "Co-applicant employment tenure >= 2 years",
+    "EL-T2-05": "Institution tier (premier/top = pass)",
+    "EL-T2-06": "Course employability (professional vs general)",
+    "EL-T2-07": "Student academic score >= 60%",
+    "EL-T2-08": "Collateral required if loan > ₹1.5 crore",
+    "EL-T2-09": "Loan amount <= total course fee",
+    "EL-T2-10": "Co-applicant ITR filed",
+    "EL-T2-11": "Course duration 1–7 years",
+    "EL-T2-12": "Co-applicant active loans <= 3",
+    "EL-T2-13": "Co-applicant EMI bounce history",
+    "EL-T2-14": "Co-applicant name consistency across documents",
+    "EL-T2-15": "Co-applicant residency stability",
+    "EL-T3-01": "Large loan + no collateral + lower-tier institution",
+    "EL-T3-02": "Co-applicant income < ₹35,000 + loan > ₹10,00,000",
+    "EL-T3-03": "Abroad + loan > ₹20,00,000 + no collateral",
+    "EL-T3-04": "Low academic score + non-premier institution",
+    "EL-T3-05": "Co-applicant near retirement + long course",
+    "EL-T3-06": "Co-applicant FOIR > 40% + no collateral",
+    "EL-T3-07": "Multiple dependants + low income + high FOIR",
+}
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # FlowEvent constructors
 # ─────────────────────────────────────────────────────────────────────────────
@@ -138,8 +219,6 @@ def run_derived_calculations(loan_type: str, batch: int, data: dict, config: dic
 def _derive_pl(batch: int, data: dict, config: dict):
     """PL derived calculation triggers."""
     if batch == 3:
-        # After batch 3 we have income (batch 2) + existing EMIs (batch 3)
-        # → compute FOIR
         income = _pl_income(data)
         existing_emi = data.get("total_existing_emi", 0)
         if data.get("has_active_loans") is False:
@@ -147,28 +226,34 @@ def _derive_pl(batch: int, data: dict, config: dict):
             existing_emi = 0
         if income > 0:
             data["_foir"] = compute_foir(existing_emi, income)
+            _safe_log_calc(data, batch, "foir",
+                           {"existing_emis": existing_emi, "income": income}, data["_foir"])
 
-        # Loan-to-income ratio
         loan_amount = data.get("loan_amount", 0)
         if income > 0:
-            data["_loan_to_income_ratio"] = compute_loan_to_income_ratio(
-                loan_amount, income
-            )
+            data["_loan_to_income_ratio"] = compute_loan_to_income_ratio(loan_amount, income)
+            _safe_log_calc(data, batch, "loan_to_income_ratio",
+                           {"loan_amount": loan_amount, "annual_income": income * 12},
+                           data["_loan_to_income_ratio"])
 
     if batch == 5:
-        # Proposed EMI + total obligations (needs _foir from batch 3)
         loan_amount = data.get("loan_amount", 0)
         tenure = data.get("tenure_months", 0)
         rate = config["product_limits"]["assumed_interest_rate_pa"]
         proposed_emi = compute_proposed_emi(loan_amount, tenure, rate)
         data["_proposed_emi"] = proposed_emi
+        _safe_log_calc(data, batch, "proposed_emi",
+                       {"loan_amount": loan_amount, "tenure_months": tenure, "rate_pa": rate},
+                       proposed_emi)
 
         income = _pl_income(data)
         existing_emi = data.get("total_existing_emi", 0)
         if income > 0:
             data["_total_obligations_ratio"] = compute_total_obligations_ratio(
-                existing_emi, proposed_emi, income
-            )
+                existing_emi, proposed_emi, income)
+            _safe_log_calc(data, batch, "total_obligations_ratio",
+                           {"existing_emis": existing_emi, "proposed_emi": proposed_emi, "income": income},
+                           data["_total_obligations_ratio"])
 
 
 def _derive_el(batch: int, data: dict, config: dict):
@@ -177,16 +262,15 @@ def _derive_el(batch: int, data: dict, config: dict):
     student = data.setdefault("student", {})
 
     if batch == 2:
-        # Loan-to-course-fee ratio
         loan_amount = data.get("loan_amount", 0)
         total_fee = student.get("total_course_fee", 0)
         if total_fee > 0:
-            data["_loan_to_course_fee_ratio"] = compute_loan_to_course_fee_ratio(
-                loan_amount, total_fee
-            )
+            data["_loan_to_course_fee_ratio"] = compute_loan_to_course_fee_ratio(loan_amount, total_fee)
+            _safe_log_calc(data, batch, "loan_to_course_fee_ratio",
+                           {"loan_amount": loan_amount, "total_course_fee": total_fee},
+                           data["_loan_to_course_fee_ratio"])
 
     if batch == 3:
-        # Co-applicant FOIR (if they have active loans)
         co_income = co.get("net_monthly_income", 0)
         co_emi = co.get("total_existing_emi", 0)
         if co.get("has_active_loans") is False:
@@ -194,29 +278,36 @@ def _derive_el(batch: int, data: dict, config: dict):
             co_emi = 0
         if co_income > 0:
             co["_foir"] = compute_coapplicant_foir(co_emi, co_income)
+            _safe_log_calc(data, batch, "coapplicant_foir",
+                           {"co_existing_emis": co_emi, "co_income": co_income}, co["_foir"])
 
-        # Grace period for downstream calcs
         grace = config.get("moratorium", {}).get("grace_period_months", 12)
         data["_grace_period_months"] = grace
 
     if batch == 5:
-        # Effective tenure + proposed EMI post moratorium + total obligations
         course_months = student.get("course_duration_months", 0)
         grace = data.get("_grace_period_months", 12)
         effective = compute_effective_tenure_el(course_months, grace)
         data["_effective_tenure_months"] = effective
+        _safe_log_calc(data, batch, "effective_tenure",
+                       {"course_months": course_months, "grace_months": grace}, effective)
 
         loan_amount = data.get("loan_amount", 0)
         rate = config["product_limits"]["assumed_interest_rate_pa"]
         proposed_emi = compute_proposed_emi_el(loan_amount, effective, rate)
         data["_proposed_emi_el"] = proposed_emi
+        _safe_log_calc(data, batch, "proposed_emi_el",
+                       {"loan_amount": loan_amount, "tenure_months": effective, "rate_pa": rate},
+                       proposed_emi)
 
         co_income = co.get("net_monthly_income", 0)
         co_emi = co.get("total_existing_emi", 0)
         if co_income > 0:
             co["_total_obligations_ratio"] = compute_el_total_obligations_ratio(
-                co_emi, proposed_emi, co_income
-            )
+                co_emi, proposed_emi, co_income)
+            _safe_log_calc(data, batch, "co_total_obligations_ratio",
+                           {"co_emis": co_emi, "proposed_emi": proposed_emi, "co_income": co_income},
+                           co["_total_obligations_ratio"])
 
 
 def _pl_income(data: dict) -> float:
@@ -224,6 +315,118 @@ def _pl_income(data: dict) -> float:
     if data.get("employment_type") == "salaried":
         return data.get("net_monthly_salary", 0)
     return data.get("monthly_net_income_se", 0)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Logging helpers (safe — never crash the chatbot)
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _sid(data: dict) -> str | None:
+    """Extract session_id from applicant_data."""
+    return data.get("_session_id")
+
+
+def _build_rule_inputs(rule_id: str, data: dict) -> dict:
+    """Extract the specific applicant data values that a rule checks."""
+    d = data
+    co = data.get("co_applicant", {})
+    st_ = data.get("student", {})
+    # Map rule IDs to the keys they read
+    _MAP = {
+        "PL-T1-01": lambda: {"dob": d.get("dob")},
+        "PL-T1-02": lambda: {"employment_type": d.get("employment_type")},
+        "PL-T1-03": lambda: {"net_monthly_salary": d.get("net_monthly_salary"), "threshold": 20000},
+        "PL-T1-04": lambda: {"monthly_net_income_se": d.get("monthly_net_income_se"), "threshold": 25000},
+        "PL-T1-05": lambda: {"cibil_score": d.get("cibil_score"), "min": 650},
+        "PL-T1-06": lambda: {"has_npa_or_writeoff": d.get("has_npa_or_writeoff")},
+        "PL-T1-07": lambda: {"has_npa_or_writeoff": d.get("has_npa_or_writeoff")},
+        "PL-T1-08": lambda: {"is_indian_resident": d.get("is_indian_resident")},
+        "PL-T1-09": lambda: {"loan_amount": d.get("loan_amount"), "min": 50000},
+        "PL-T1-10": lambda: {"loan_amount": d.get("loan_amount"), "max": 4000000},
+        "PL-T1-ITR": lambda: {"itr_filed": d.get("itr_filed")},
+        "PL-T2-01": lambda: {"_foir": d.get("_foir"), "max": 0.55},
+        "PL-T2-02": lambda: {"_total_obligations_ratio": d.get("_total_obligations_ratio"), "max": 0.55},
+        "PL-T2-03": lambda: {"cibil_score": d.get("cibil_score"), "clean_min": 700},
+        "PL-T2-04": lambda: {"current_employer_tenure": d.get("current_employer_tenure")},
+        "PL-T2-05": lambda: {"total_work_experience": d.get("total_work_experience")},
+        "PL-T2-06": lambda: {"business_vintage": d.get("business_vintage")},
+        "PL-T2-07": lambda: {"salary_consistency": d.get("salary_consistency") or d.get("income_consistency_se")},
+        "PL-T2-08": lambda: {"emi_bounce_history": d.get("emi_bounce_history")},
+        "PL-T2-09": lambda: {"_loan_to_income_ratio": d.get("_loan_to_income_ratio"), "max": 10},
+        "PL-T2-10": lambda: {"tenure_months": d.get("tenure_months")},
+        "PL-T2-11": lambda: {"has_active_loans": d.get("has_active_loans"), "active_loan_count": d.get("active_loan_count")},
+        "PL-T2-12": lambda: {"credit_enquiries_6m": d.get("credit_enquiries_6m")},
+        "PL-T2-13": lambda: {"has_credit_cards": d.get("has_credit_cards"), "credit_card_utilisation": d.get("credit_card_utilisation")},
+        "PL-T2-14": lambda: {"employer_category": d.get("employer_category") or d.get("business_category")},
+        "PL-T2-15": lambda: {"_doc_names": d.get("_doc_names", [])},
+        "PL-T2-16": lambda: {"address_duration": d.get("address_duration")},
+        "PL-T3-01": lambda: {"residence_type": d.get("residence_type"), "dependants": d.get("dependants"), "income": _pl_income(d)},
+        "PL-T3-02": lambda: {"employment_type": d.get("employment_type"), "business_vintage": d.get("business_vintage"), "loan_amount": d.get("loan_amount")},
+        "PL-T3-03": lambda: {"loan_amount": d.get("loan_amount"), "cibil_score": d.get("cibil_score")},
+        "PL-T3-04": lambda: {"credit_history_length": d.get("credit_history_length")},
+        "PL-T3-05": lambda: {"current_employer_tenure": d.get("current_employer_tenure")},
+        "PL-T3-06": lambda: {"_foir": d.get("_foir"), "residence_type": d.get("residence_type"), "owns_other_property": d.get("owns_other_property")},
+        "PL-T3-07": lambda: {"dob": d.get("dob"), "tenure_months": d.get("tenure_months")},
+        "EL-T1-01": lambda: {"student_dob": st_.get("dob")},
+        "EL-T1-02": lambda: {"has_admission_offer": st_.get("has_admission_offer")},
+        "EL-T1-03": lambda: {"institution_category": st_.get("institution_category")},
+        "EL-T1-04": lambda: {"co_relationship": co.get("relationship")},
+        "EL-T1-05": lambda: {"co_income": co.get("net_monthly_income"), "min": 20000},
+        "EL-T1-06": lambda: {"loan_amount": d.get("loan_amount"), "min": 50000},
+        "EL-T1-07": lambda: {"loan_amount": d.get("loan_amount"), "max": 5000000},
+        "EL-T1-08": lambda: {"co_cibil": co.get("cibil_score"), "min": 650},
+        "EL-T1-09": lambda: {"co_has_npa": co.get("has_npa_or_writeoff")},
+        "EL-T1-10": lambda: {"co_has_npa": co.get("has_npa_or_writeoff")},
+        "EL-T2-01": lambda: {"co_foir": co.get("_foir"), "max": 0.50},
+        "EL-T2-02": lambda: {"co_total_obligations": co.get("_total_obligations_ratio")},
+        "EL-T2-03": lambda: {"co_cibil": co.get("cibil_score"), "clean_min": 700},
+        "EL-T2-04": lambda: {"co_tenure": co.get("employment_tenure")},
+        "EL-T2-05": lambda: {"institution_category": st_.get("institution_category")},
+        "EL-T2-06": lambda: {"course_type": st_.get("course_type")},
+        "EL-T2-07": lambda: {"last_exam_score": st_.get("last_exam_score_bucket")},
+        "EL-T2-08": lambda: {"loan_amount": d.get("loan_amount"), "collateral_offered": co.get("collateral_offered")},
+        "EL-T2-09": lambda: {"_loan_to_course_fee_ratio": d.get("_loan_to_course_fee_ratio")},
+        "EL-T2-10": lambda: {"co_itr_filed": co.get("itr_filed")},
+        "EL-T2-11": lambda: {"course_duration_months": st_.get("course_duration_months")},
+        "EL-T2-12": lambda: {"co_active_loans": co.get("has_active_loans"), "co_loan_count": co.get("active_loan_count")},
+        "EL-T2-13": lambda: {"co_emi_bounce": co.get("emi_bounce_history")},
+        "EL-T2-14": lambda: {"co_doc_names": co.get("_doc_names", [])},
+        "EL-T2-15": lambda: {"co_address_duration": co.get("address_duration")},
+        "EL-T3-01": lambda: {"loan_amount": d.get("loan_amount"), "collateral": co.get("collateral_offered"), "institution": st_.get("institution_category")},
+        "EL-T3-02": lambda: {"co_income": co.get("net_monthly_income"), "loan_amount": d.get("loan_amount")},
+        "EL-T3-03": lambda: {"destination": st_.get("study_destination"), "loan_amount": d.get("loan_amount"), "collateral": co.get("collateral_offered")},
+        "EL-T3-04": lambda: {"score": st_.get("last_exam_score_bucket"), "institution": st_.get("institution_category")},
+        "EL-T3-05": lambda: {"co_dob": co.get("dob"), "course_months": st_.get("course_duration_months")},
+        "EL-T3-06": lambda: {"co_foir": co.get("_foir"), "collateral": co.get("collateral_offered")},
+        "EL-T3-07": lambda: {"co_dependants": co.get("dependants"), "co_income": co.get("net_monthly_income"), "co_foir": co.get("_foir")},
+    }
+    fn = _MAP.get(rule_id)
+    if fn:
+        try:
+            return {k: v for k, v in fn().items() if v is not None}
+        except Exception:
+            return {}
+    return {}
+
+
+def _safe_log_calc(data: dict, batch: int, name: str, inputs: dict, result):
+    try:
+        sid = _sid(data)
+        if sid:
+            _db_log_calc(sid, batch, name, inputs, result)
+    except Exception:
+        pass
+
+
+def _safe_log_answer(data: dict, question: dict, batch: int, value, display: str,
+                     prefilled: int = 0, confirmed: int | None = None):
+    try:
+        sid = _sid(data)
+        if sid:
+            _db_log_answer(sid, question["id"], question["text"], batch,
+                           str(value), display, prefilled, confirmed)
+    except Exception:
+        pass
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -338,10 +541,32 @@ def evaluate_after_batch(
     rule_ids = batch_rules.get(batch, [])
 
     if not rule_ids:
+        _log_batch(applicant_data, batch, loan_type, [], None, 0, "continued")
         return _evt("batch_complete", batch=batch)
 
     results = evaluate_rules(applicant_data, config, rule_ids)
     all_rule_results.extend(results)
+
+    # Log each rule evaluation with description and inputs
+    cumulative = sum(r["penalty_points"] for r in all_rule_results)
+    running = cumulative - sum(r["penalty_points"] for r in results)
+    for r in results:
+        running += r["penalty_points"]
+        try:
+            sid = _sid(applicant_data)
+            if sid:
+                rule_id = r["rule_id"]
+                desc = RULE_DESCRIPTIONS.get(rule_id, rule_id)
+                inputs = _build_rule_inputs(rule_id, applicant_data)
+                _db_log_rule(
+                    sid, batch, rule_id, r["tier"], desc, inputs,
+                    r["outcome"], r["penalty_points"], running,
+                    r.get("message") if r["outcome"] in ("hard_reject", "fail", "suggestion") else None,
+                )
+        except Exception:
+            pass
+
+    batch_points = sum(r["penalty_points"] for r in results)
 
     # --- Tier 1 knockout ---
     t1_fail = get_tier1_failure(results)
@@ -349,6 +574,7 @@ def evaluate_after_batch(
         rule_id = t1_fail["rule_id"]
         lt_key = "personal_loan" if loan_type == "personal_loan" else "education_loan"
         msg_pool = MESSAGES.get(lt_key, {}).get("tier1_rejections", {})
+        _log_batch(applicant_data, batch, loan_type, rule_ids, rule_id, batch_points, "rejected")
         return _evt(
             "tier1_rejection",
             rule_id=rule_id,
@@ -362,6 +588,7 @@ def evaluate_after_batch(
         rule_id = hard["rule_id"]
         lt_key = "personal_loan" if loan_type == "personal_loan" else "education_loan"
         msg_pool = MESSAGES.get(lt_key, {}).get("tier1_rejections", {})
+        _log_batch(applicant_data, batch, loan_type, rule_ids, rule_id, batch_points, "rejected")
         return _evt(
             "hard_rejection",
             rule_id=rule_id,
@@ -372,6 +599,7 @@ def evaluate_after_batch(
     # --- Tenure suggestion (PL-T3-07) ---
     suggestion = get_suggestion(results)
     if suggestion:
+        _log_batch(applicant_data, batch, loan_type, rule_ids, None, batch_points, "continued")
         return _evt(
             "tenure_suggestion",
             rule_id=suggestion["rule_id"],
@@ -381,6 +609,7 @@ def evaluate_after_batch(
             rule_result=suggestion,
         )
 
+    _log_batch(applicant_data, batch, loan_type, rule_ids, None, batch_points, "continued")
     return _evt("batch_complete", batch=batch)
 
 
@@ -388,13 +617,42 @@ def evaluate_after_batch(
 # Final verdict
 # ─────────────────────────────────────────────────────────────────────────────
 
-def compute_verdict(loan_type: str, all_rule_results: list) -> dict:
+def _log_batch(data: dict, batch: int, loan_type: str, rule_ids: list,
+               t1_failure: str | None, pts: int, outcome: str):
+    """Log a batch summary row — safe wrapper."""
+    try:
+        sid = _sid(data)
+        if sid:
+            label = get_batch_label(loan_type, batch) or f"Batch {batch}"
+            cumulative = sum(
+                r["penalty_points"] for r in data.get("_all_rule_results_ref", [])
+            ) if "_all_rule_results_ref" in data else pts
+            _db_log_batch(sid, batch, label, rule_ids, t1_failure, pts, cumulative, outcome)
+    except Exception:
+        pass
+
+
+def compute_verdict(loan_type: str, all_rule_results: list, applicant_data: dict | None = None) -> dict:
     """
     After the last batch (batch 5), aggregate all rule results into a final verdict.
     Returns a FlowEvent of type "verdict".
     """
     config = get_config(loan_type)
     verdict_obj = compute_final_verdict(all_rule_results, config, MESSAGES, loan_type)
+
+    # Log verdict + generate report
+    if applicant_data:
+        try:
+            sid = _sid(applicant_data)
+            if sid:
+                v = verdict_obj
+                _db_complete(sid, v["verdict"], v["total_penalty_points"],
+                             v.get("tier1_failure"))
+                report_path = _db_report(sid)
+                verdict_obj["_report_path"] = report_path
+        except Exception:
+            pass
+
     return _evt("verdict", verdict=verdict_obj)
 
 
@@ -481,6 +739,7 @@ def process_answer(
     """
     # 1. Store answer
     store_answer(question, answer_value, applicant_data)
+    _safe_log_answer(applicant_data, question, batch, answer_value, str(answer_value))
 
     # 2. Mid-batch check
     mid = check_mid_batch(loan_type, question["id"], applicant_data)
@@ -513,7 +772,7 @@ def process_answer(
     next_batch = get_next_batch(loan_type, batch, applicant_data)
     if next_batch is None:
         # All batches done → final verdict
-        return compute_verdict(loan_type, all_rule_results)
+        return compute_verdict(loan_type, all_rule_results, applicant_data)
 
     # Start new batch
     first_q = get_next_question(loan_type, next_batch, 0, applicant_data)
@@ -526,7 +785,7 @@ def process_answer(
             return eval2
         further = get_next_batch(loan_type, next_batch, applicant_data)
         if further is None:
-            return compute_verdict(loan_type, all_rule_results)
+            return compute_verdict(loan_type, all_rule_results, applicant_data)
         first_q = get_next_question(loan_type, further, 0, applicant_data)
         next_batch = further
 
