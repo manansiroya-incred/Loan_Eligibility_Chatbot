@@ -29,7 +29,10 @@ def _now() -> str:
 
 def _conn():
     _DB_DIR.mkdir(exist_ok=True)
-    return sqlite3.connect(str(_DB_PATH))
+    con = sqlite3.connect(str(_DB_PATH), timeout=10)
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA busy_timeout=5000")
+    return con
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -137,30 +140,79 @@ def complete_session(
     total_penalty_points: int,
     tier1_failure_rule: str | None = None,
 ) -> None:
-    try:
-        con = _conn()
-        con.execute(
-            "UPDATE sessions SET completed_at=?, final_verdict=?, "
-            "total_penalty_points=?, tier1_failure_rule=? WHERE session_id=?",
-            (_now(), final_verdict, total_penalty_points, tier1_failure_rule, session_id),
-        )
-        con.commit()
-        con.close()
-    except Exception as e:
-        print(f"[session_logger] complete_session failed: {e}")
+    """Mark session as complete. Retries once on failure since this is critical."""
+    import time
+    for attempt in range(2):
+        try:
+            con = _conn()
+            con.execute(
+                "UPDATE sessions SET completed_at=?, final_verdict=?, "
+                "total_penalty_points=?, tier1_failure_rule=? WHERE session_id=?",
+                (_now(), final_verdict, total_penalty_points, tier1_failure_rule, session_id),
+            )
+            con.commit()
+            con.close()
+            return  # success
+        except Exception as e:
+            print(f"[session_logger] complete_session attempt {attempt+1} failed: {e}")
+            if attempt == 0:
+                time.sleep(0.2)  # brief pause before retry
 
 
 def abandon_session(session_id: str) -> None:
+    """Mark a session as abandoned — but only if it hasn't already reached a verdict."""
     try:
         con = _conn()
         con.execute(
-            "UPDATE sessions SET completed_at=?, final_verdict='abandoned' WHERE session_id=?",
+            "UPDATE sessions SET completed_at=?, final_verdict='abandoned' "
+            "WHERE session_id=? AND final_verdict IS NULL",
             (_now(), session_id),
         )
         con.commit()
         con.close()
     except Exception as e:
         print(f"[session_logger] abandon_session failed: {e}")
+
+
+def update_last_batch_outcome(session_id: str, outcome: str) -> None:
+    """Update the last batch_summary row's outcome (e.g. to 'verdict_reached')."""
+    try:
+        con = _conn()
+        con.execute(
+            "UPDATE batch_summaries SET batch_outcome=? "
+            "WHERE session_id=? AND batch_number = ("
+            "  SELECT MAX(batch_number) FROM batch_summaries WHERE session_id=?"
+            ")",
+            (outcome, session_id, session_id),
+        )
+        con.commit()
+        con.close()
+    except Exception as e:
+        print(f"[session_logger] update_last_batch_outcome failed: {e}")
+
+
+def cleanup_orphaned_sessions() -> None:
+    """Mark any sessions without a verdict as abandoned and generate reports.
+
+    Called at app startup to handle sessions left behind by page reloads
+    or browser tab closes.
+    """
+    try:
+        con = _conn()
+        rows = con.execute(
+            "SELECT session_id FROM sessions "
+            "WHERE final_verdict IS NULL AND completed_at IS NULL"
+        ).fetchall()
+        con.close()
+
+        for (sid,) in rows:
+            abandon_session(sid)
+            # Generate report for the abandoned session
+            report_path = _REPORTS_DIR / f"{sid}.md"
+            if not report_path.exists():
+                generate_session_report(sid)
+    except Exception as e:
+        print(f"[session_logger] cleanup_orphaned_sessions failed: {e}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -370,6 +422,26 @@ def generate_session_report(session_id: str) -> str | None:
             b_summary = next((b for b in batches if b["batch_number"] == bn), None)
 
             label = b_summary["batch_label"] if b_summary else f"Batch {bn}"
+
+            # Handle skipped batches with a short note
+            if b_summary and b_summary["batch_outcome"] == "skipped":
+                _w("---\n")
+                _w(f"## Batch {bn} — {label}\n")
+                # Find loan amount from opening questions for context
+                loan_amt = None
+                for a in answers:
+                    if a["question_id"] in ("EL-Q01", "PL-Q01"):
+                        try:
+                            loan_amt = float(a["answer_value"])
+                        except Exception:
+                            pass
+                        break
+                amt_str = _fmt_inr(str(int(loan_amt))) if loan_amt else "N/A"
+                _w(f"**Skipped** — Loan amount {amt_str} is below the collateral "
+                   f"requirement threshold. Collateral questions not applicable.\n")
+                _w("")
+                continue
+
             if bn == 0:
                 _w("---\n")
                 _w("## Opening Questions\n")
@@ -404,8 +476,18 @@ def generate_session_report(session_id: str) -> str | None:
                     inputs = json.loads(d["inputs"])
                     inputs_str = ", ".join(f"{k}: {v}" for k, v in inputs.items())
                     result = d["result"]
+                    calc = d["calc_name"]
+                    _PERCENTAGE_CALCS = (
+                        "foir", "total_obligations_ratio", "coapplicant_foir",
+                        "el_total_obligations_ratio", "co_total_obligations_ratio",
+                    )
+                    _MULTIPLE_CALCS = ("loan_to_income_ratio", "loan_to_course_fee_ratio")
                     if result is not None:
-                        if abs(result) < 1:
+                        if calc in _PERCENTAGE_CALCS:
+                            result_str = f"{result:.1%}"
+                        elif calc in _MULTIPLE_CALCS:
+                            result_str = f"{result:.2f}×"
+                        elif abs(result) < 1:
                             result_str = f"{result:.1%}"
                         else:
                             result_str = f"{result:,.2f}"
@@ -464,6 +546,8 @@ def generate_session_report(session_id: str) -> str | None:
                     _w("Conversation ended here. Remaining batches not evaluated.\n")
                 elif outcome == "verdict_reached":
                     _w("Status: All batches complete — verdict computed\n")
+                elif outcome == "skipped":
+                    _w("Status: Skipped (conditions not met)\n")
                 _w("")
 
         # ── Verdict Summary ──────────────────────────────────────────────
@@ -481,7 +565,11 @@ def generate_session_report(session_id: str) -> str | None:
             _w("| | |")
             _w("|---|---|")
             _w(f"| Final verdict | {verdict_label} |")
-            if pts is not None:
+            t1_rule = session["tier1_failure_rule"]
+            if t1_rule:
+                _w(f"| Tier 1 failure | {t1_rule} |")
+                _w("| Verdict threshold | N/A — Tier 1 hard rejection (points not applicable) |")
+            elif pts is not None:
                 _w(f"| Total penalty points | {pts} |")
                 if pts <= 2:
                     _w("| Verdict threshold | 0–2 points = Approved |")
@@ -491,9 +579,9 @@ def generate_session_report(session_id: str) -> str | None:
                     _w("| Verdict threshold | 6+ points = Rejected |")
             _w("")
 
-            # Penalty breakdown
+            # Penalty breakdown (skip for T1 rejections — points are irrelevant)
             penalised = [r for r in rules if r["penalty_points"] > 0]
-            if penalised:
+            if penalised and not t1_rule:
                 _w("### Penalty Points Breakdown\n")
                 _w("| Rule | Rule Name | Points | Reason |")
                 _w("|---|---|---|---|")

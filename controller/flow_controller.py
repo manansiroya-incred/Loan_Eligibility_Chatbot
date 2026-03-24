@@ -41,6 +41,7 @@ from services.session_logger import (
     log_batch_summary as _db_log_batch,
     complete_session as _db_complete,
     generate_session_report as _db_report,
+    update_last_batch_outcome as _db_update_batch_outcome,
 )
 from engine.calculators import (
     compute_foir,
@@ -84,17 +85,19 @@ PL_BATCH_RULES: dict[int, list[str]] = {
     0: ["PL-T1-09", "PL-T1-10"],
     1: ["PL-T1-01", "PL-T1-02", "PL-T1-08", "PL-T2-16"],
     2: [
-        "PL-T1-03", "PL-T1-04", "PL-T1-05", "PL-T1-06", "PL-T1-07",
-        "PL-T1-ITR",
+        "PL-T1-03", "PL-T1-04",
         "PL-T2-04", "PL-T2-05", "PL-T2-06", "PL-T2-07", "PL-T2-14",
         "PL-T3-05",
     ],
     3: ["PL-T2-11"],
-    4: [],
+    4: [
+        "PL-T1-05", "PL-T1-06", "PL-T1-07", "PL-T1-ITR",
+        "PL-T2-03", "PL-T3-03", "PL-T3-04",
+    ],
     5: [
-        "PL-T2-01", "PL-T2-02", "PL-T2-03", "PL-T2-08", "PL-T2-09",
+        "PL-T2-01", "PL-T2-02", "PL-T2-08", "PL-T2-09",
         "PL-T2-10", "PL-T2-12", "PL-T2-13",
-        "PL-T3-01", "PL-T3-02", "PL-T3-03", "PL-T3-04", "PL-T3-06",
+        "PL-T3-01", "PL-T3-02", "PL-T3-06",
         "PL-T3-07",
         "PL-T2-15",
     ],
@@ -105,12 +108,12 @@ EL_BATCH_RULES: dict[int, list[str]] = {
     1: ["EL-T1-01", "EL-T1-02", "EL-T1-03"],
     2: ["EL-T2-05", "EL-T2-06", "EL-T2-07", "EL-T2-09", "EL-T2-11"],
     3: ["EL-T1-04", "EL-T1-05", "EL-T2-04", "EL-T2-10", "EL-T2-15", "EL-T3-05", "EL-T3-07"],
-    4: ["EL-T2-08", "EL-T3-01", "EL-T3-02", "EL-T3-03", "EL-T3-06"],
+    4: ["EL-T2-08"],  # Only collateral-required rule; T3 rules moved to batch 5
     5: [
         "EL-T1-08", "EL-T1-09", "EL-T1-10",
         "EL-T2-01", "EL-T2-02", "EL-T2-03", "EL-T2-12", "EL-T2-13",
         "EL-T2-14",
-        "EL-T3-04",
+        "EL-T3-01", "EL-T3-02", "EL-T3-03", "EL-T3-04", "EL-T3-06",
     ],
 }
 
@@ -449,7 +452,10 @@ def store_answer(question: dict, value, applicant_data: dict):
 # Mid-batch checks
 # ─────────────────────────────────────────────────────────────────────────────
 
-def check_mid_batch(loan_type: str, question_id: str, applicant_data: dict) -> dict | None:
+def check_mid_batch(
+    loan_type: str, question_id: str, applicant_data: dict,
+    batch: int = 0, all_rule_results: list | None = None,
+) -> dict | None:
     """
     After certain questions are answered, check rules that can fire mid-batch.
     Returns a FlowEvent if the conversation should be interrupted, else None.
@@ -460,16 +466,40 @@ def check_mid_batch(loan_type: str, question_id: str, applicant_data: dict) -> d
         PL-Q20 (has_npa_or_writeoff)  → fires PL-T1-06 / PL-T1-07 on True
         EL-Q22 (co-applicant NPA)     → fires EL-T1-09 / EL-T1-10 on True
     """
+    if all_rule_results is None:
+        all_rule_results = []
     config = get_config(loan_type)
     msgs = MESSAGES
     lt_key = "personal_loan" if loan_type == "personal_loan" else "education_loan"
     msg_pool = msgs.get(lt_key, {}).get("tier1_rejections", {})
 
     # EL: Unrecognised institution → immediate fail
+    # Evaluate all batch 1 T1 rules that have data, not just EL-T1-03
     if question_id == "EL-Q04":
-        results = evaluate_rules(applicant_data, config, ["EL-T1-03"])
+        batch1_rules = ["EL-T1-01", "EL-T1-02", "EL-T1-03"]
+        results = evaluate_rules(applicant_data, config, batch1_rules)
         failure = get_tier1_failure(results)
         if failure:
+            all_rule_results.extend(results)
+            # Log each rule evaluation
+            running = sum(r["penalty_points"] for r in all_rule_results)
+            for r in results:
+                try:
+                    sid = _sid(applicant_data)
+                    if sid:
+                        desc = RULE_DESCRIPTIONS.get(r["rule_id"], r["rule_id"])
+                        inputs = _build_rule_inputs(r["rule_id"], applicant_data)
+                        _db_log_rule(
+                            sid, batch, r["rule_id"], r["tier"], desc, inputs,
+                            r["outcome"], r["penalty_points"], running,
+                            r.get("message") if r["outcome"] in ("hard_reject", "fail") else None,
+                        )
+                except Exception:
+                    pass
+            # Log batch summary
+            batch_points = sum(r["penalty_points"] for r in results)
+            _log_batch(applicant_data, batch, loan_type, batch1_rules,
+                       failure["rule_id"], batch_points, "rejected")
             return _evt(
                 "tier1_rejection",
                 rule_id=failure["rule_id"],
@@ -544,7 +574,32 @@ def evaluate_after_batch(
         _log_batch(applicant_data, batch, loan_type, [], None, 0, "continued")
         return _evt("batch_complete", batch=batch)
 
-    results = evaluate_rules(applicant_data, config, rule_ids)
+    # Split rules by tier: evaluate T1 first, then T2/T3 only if T1 passes
+    t1_ids = [r for r in rule_ids if "-T1-" in r]
+    remaining_ids = [r for r in rule_ids if "-T1-" not in r]
+
+    results = []
+
+    # Evaluate Tier 1 rules first
+    if t1_ids:
+        t1_results = evaluate_rules(applicant_data, config, t1_ids)
+        results.extend(t1_results)
+
+    # Check for Tier 1 failure before evaluating remaining rules
+    t1_fail = get_tier1_failure(results)
+
+    if t1_fail and remaining_ids:
+        # Skip all remaining T2/T3 rules — T1 failure makes them irrelevant
+        for rid in remaining_ids:
+            results.append({
+                "rule_id": rid, "tier": 0, "outcome": "skipped",
+                "penalty_points": 0, "message": "Skipped — Tier 1 failure",
+            })
+    elif remaining_ids:
+        # T1 passed — evaluate remaining rules normally
+        remaining_results = evaluate_rules(applicant_data, config, remaining_ids)
+        results.extend(remaining_results)
+
     all_rule_results.extend(results)
 
     # Log each rule evaluation with description and inputs
@@ -569,7 +624,6 @@ def evaluate_after_batch(
     batch_points = sum(r["penalty_points"] for r in results)
 
     # --- Tier 1 knockout ---
-    t1_fail = get_tier1_failure(results)
     if t1_fail:
         rule_id = t1_fail["rule_id"]
         lt_key = "personal_loan" if loan_type == "personal_loan" else "education_loan"
@@ -648,10 +702,13 @@ def compute_verdict(loan_type: str, all_rule_results: list, applicant_data: dict
                 v = verdict_obj
                 _db_complete(sid, v["verdict"], v["total_penalty_points"],
                              v.get("tier1_failure"))
+                _db_update_batch_outcome(sid, "verdict_reached")
                 report_path = _db_report(sid)
                 verdict_obj["_report_path"] = report_path
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[flow_controller] verdict logging/report failed: {e}")
+            import traceback
+            traceback.print_exc()
 
     return _evt("verdict", verdict=verdict_obj)
 
@@ -665,12 +722,8 @@ def should_skip_batch(loan_type: str, batch: int, applicant_data: dict) -> bool:
     Decide whether a batch should be skipped entirely.
 
     Skip conditions:
-        PL batch 4  — always skipped (no collateral for personal loans)
         EL batch 4  — skipped if loan_amount <= collateral_required_above
     """
-    if loan_type == "personal_loan" and batch == 4:
-        return True
-
     if loan_type == "education_loan" and batch == 4:
         threshold = EL_CONFIG["product_limits"]["collateral_required_above"]
         amount = applicant_data.get("loan_amount", 0)
@@ -692,7 +745,8 @@ def get_next_batch(loan_type: str, current_batch: int, applicant_data: dict) -> 
     while candidate <= max_batch:
         if not should_skip_batch(loan_type, candidate, applicant_data):
             return candidate
-        # Still need to evaluate rules for skipped batches that have them
+        # Log the skipped batch so the report shows it
+        _log_batch(applicant_data, candidate, loan_type, [], None, 0, "skipped")
         candidate += 1
     return None  # all batches done
 
@@ -742,7 +796,7 @@ def process_answer(
     _safe_log_answer(applicant_data, question, batch, answer_value, str(answer_value))
 
     # 2. Mid-batch check
-    mid = check_mid_batch(loan_type, question["id"], applicant_data)
+    mid = check_mid_batch(loan_type, question["id"], applicant_data, batch, all_rule_results)
     if mid is not None:
         return mid
 

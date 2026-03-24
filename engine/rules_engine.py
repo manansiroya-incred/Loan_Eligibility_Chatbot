@@ -175,7 +175,7 @@ def _check_pl_t2_01(data: dict, config: dict) -> dict:
         return _skip("PL-T2-01")
     pts = config["penalty_points"]
     t2 = config["tier2_rules"]
-    if foir <= t2["foir_borderline"]:
+    if foir < t2["foir_borderline"]:
         return _result("PL-T2-01", 2, "pass", 0)
     if foir <= t2["max_foir"]:
         return _result("PL-T2-01", 2, "borderline", pts["tier2_borderline"])
@@ -680,7 +680,7 @@ def _check_el_t2_01(data: dict, config: dict) -> dict:
         return _skip("EL-T2-01")
     t2 = config["tier2_rules"]
     pts = config["penalty_points"]
-    if foir <= t2["foir_borderline"]:
+    if foir < t2["foir_borderline"]:
         return _result("EL-T2-01", 2, "pass", 0)
     if foir <= t2["max_foir"]:
         return _result("EL-T2-01", 2, "borderline", pts["tier2_borderline"])

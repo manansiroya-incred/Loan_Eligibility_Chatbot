@@ -125,9 +125,9 @@ def _render_verdict_card(verdict_obj: dict):
         "rejected": "NOT ELIGIBLE",
     }.get(verdict, "NOT ELIGIBLE")
 
-    # Build human-readable reasons list (skip any that look like raw rule IDs)
+    # Build human-readable reasons list — only for non-approved verdicts
     reasons_html = ""
-    if reasons:
+    if verdict != "approved" and reasons:
         readable = [r for r in reasons if not r.startswith(("PL-", "EL-"))]
         if readable:
             items = "".join(f"<li>{r}</li>" for r in readable)

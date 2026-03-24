@@ -34,7 +34,7 @@ A conversational loan eligibility assessment chatbot built for **InCred Finance*
 - **Conversational chat UI** — Bot bubbles (left, with robot icon) and user answers (right, with user icon), built with Streamlit
 - **Two loan products** — Personal Loan (PL) and Education Loan (EL), each with its own rules, questions, and config
 - **68 eligibility rules** — 35 for Personal Loan, 33 for Education Loan, organised in three tiers
-- **54 questions** — 31 for PL (with salaried/self-employed branching), 23 for EL (with student/co-applicant namespacing)
+- **55 questions** — 30 for PL (with salaried/self-employed branching), 25 for EL (with student/co-applicant namespacing)
 - **Config-driven thresholds** — Every threshold, limit, and penalty point lives in JSON config files; nothing hardcoded
 - **Immediate Tier 1 rejection** — Hard knockout rules (age, income, CIBIL, NPA, ITR) end the conversation instantly with a styled NOT ELIGIBLE verdict card
 - **Mid-batch rejection** — ITR, NPA, and institution recognition checks fire the moment the user answers, not at batch end
@@ -65,7 +65,7 @@ Three-layer separation enforced by directory:
                        │ FlowEvents
 ┌──────────────────────▼──────────────────────────────┐
 │             controller/ (Orchestration)              │
-│  question_bank.py — 54 question definitions          │
+│  question_bank.py — 55 question definitions          │
 │  flow_controller.py — batch sequencing, routing      │
 │  Calls: engine (never Streamlit)                     │
 └──────────────────────┬──────────────────────────────┘
@@ -106,7 +106,7 @@ Loan_Eligiiblity_Chatbot/
 │   └── rules_engine.py                    # 68 rule functions + public API
 ├── controller/
 │   ├── __init__.py
-│   ├── question_bank.py                   # 54 question definitions (31 PL + 23 EL)
+│   ├── question_bank.py                   # 55 question definitions (30 PL + 25 EL)
 │   └── flow_controller.py                 # Batch sequencing, derived calcs, rule evaluation
 ├── services/
 │   ├── __init__.py
@@ -177,7 +177,7 @@ Opens at `http://localhost:8501`.
 
 | Parameter           | Personal Loan             | Education Loan              |
 |---------------------|---------------------------|-----------------------------|
-| Loan Amount         | ₹50,000 – ₹40,00,000     | ₹50,000 – ₹50,00,000       |
+| Loan Amount         | ₹50,000 – ₹40,00,000     | ₹50,000 – ₹2,00,00,000     |
 | Tenure              | 12 – 60 months (user)     | Derived from course + grace |
 | Interest Rate       | 14% p.a. (assumed)        | 11% p.a. (assumed)          |
 | Collateral          | Not required              | Required above ₹1.5 crore  |
@@ -227,41 +227,42 @@ greeting → loan_type_selection → opening (batch 0) → batch_1 → ... → b
 
 ### Batch Progression
 
-**Personal Loan (31 questions across 5 batches):**
+**Personal Loan (30 questions across 5 batches):**
 
 | Batch | Label                 | Key Questions |
 |-------|-----------------------|---------------|
 | 0     | *(opening)*           | Loan amount, tenure, purpose |
 | 1     | Personal details      | DOB, employment type, residency, address duration, dependants |
-| 2     | Employment & income   | Salary/income (branched), CIBIL, ITR, NPA, property, credit history |
+| 2     | Employment & income   | Salary/income (branched by employment type), employer category, consistency |
 | 3     | Existing obligations  | Active loans, loan count, total EMI |
-| 5     | Credit profile        | EMI bounce, credit enquiries, credit cards, utilisation |
+| 4     | Credit profile        | CIBIL, ITR, NPA, property ownership, credit history |
+| 5     | Credit behaviour      | EMI bounce, credit enquiries, credit cards, utilisation |
 
-**Education Loan (23 questions across 5 batches):**
+**Education Loan (25 questions across 5 batches):**
 
 | Batch | Label                 | Key Questions |
 |-------|-----------------------|---------------|
 | 0     | *(opening)*           | Loan amount |
-| 1     | Student information   | DOB, admission offer, institution type |
-| 2     | Course details        | Course type, marks, duration, fee, destination |
-| 3     | Co-applicant details  | Relationship, DOB, income, tenure, ITR, address, loans, dependants |
+| 1     | Student information   | DOB, admission offer, institution type, study destination (India/abroad) |
+| 2     | Course details        | Course type, marks, duration, total fee |
+| 3     | Co-applicant details  | Relationship, DOB, employment type, income, tenure, ITR, address, active loans, EMI, dependants |
 | 4     | Collateral*           | Collateral offered, type |
 | 5     | Credit profile        | CIBIL, NPA, EMI bounce |
 
-*\*Batch 4 skipped if loan ≤ ₹1,50,00,000*
+*\*Batch 4 skipped if loan ≤ ₹1,50,00,000. When skipped, `collateral_offered` defaults to `False` and Tier 3 collateral rules (overseas + no collateral, large loan + no collateral, high FOIR + no collateral) still evaluate in Batch 5.*
 
 ### Special Handling
 
-- **Mid-batch rejection** — ITR (PL-Q19), NPA (PL-Q20), institution (EL-Q04), co-applicant NPA (EL-Q22) fire immediately
+- **Mid-batch rejection** — ITR (PL-Q19), NPA (PL-Q20), institution (EL-Q04), co-applicant NPA (EL-Q22) fire immediately. When a mid-batch rejection occurs, all batch rules with available data are evaluated and logged (e.g. EL-T1-01 and EL-T1-02 appear as passed before EL-T1-03 fails), and a proper batch summary is created
 - **PL-T3-05 hard reject** — Employment < 3 months ends conversation instantly
 - **PL-T3-07 tenure suggestion** — Age > 52 + tenure > 36 months shows Yes/No suggestion to cap tenure
-- **EL Batch 4 skip** — Collateral batch skipped when loan ≤ config threshold
+- **EL Batch 4 skip** — Collateral batch skipped when loan ≤ config threshold; T3 collateral rules still evaluate in Batch 5
 
 ---
 
 ## Question Bank
 
-54 questions total (31 PL + 23 EL). Input types:
+55 questions total (30 PL + 25 EL). Input types:
 
 | Input Type       | Widget                                  | Submit Trigger |
 |------------------|-----------------------------------------|----------------|
@@ -287,7 +288,7 @@ greeting → loan_type_selection → opening (batch 0) → batch_1 → ... → b
 1. User uploads a document via the sidebar upload widget
 2. **Single universal Gemini prompt** identifies the document type and extracts all relevant fields — no separate parsers per document type
 3. Extracted fields are matched against unanswered questions
-4. Bot shows confirmation: *"I found the following from your Aadhaar card: **Full name**: Manan Siroya, **Dob**: 2004-07-21. Are these details correct?"*
+4. Bot shows confirmation: *"I found the following from your Aadhaar card: **Full name**: John Doe, **Dob**: 2002-04-11. Are these details correct?"*
 5. On confirmation → values stored, corresponding questions auto-skipped
 6. On rejection → values discarded, questions asked normally
 7. Already-answered fields are silently ignored
@@ -404,6 +405,15 @@ for row in con.execute('SELECT session_id, loan_type, final_verdict, total_penal
 
 The active session ID is shown in the sidebar (first 8 characters). On the verdict screen, the full report file path is displayed.
 
+### Resilience
+
+- **WAL mode** — SQLite uses Write-Ahead Logging to prevent lock contention during rapid Streamlit reruns
+- **Retry on critical writes** — `complete_session()` retries once with a 200ms pause if the first attempt fails
+- **Orphan cleanup** — On app startup, any sessions without a verdict from previous runs are automatically marked `abandoned` and their reports generated
+- **Verdict persistence safety net** — When clicking "Start a new check", the app extracts the verdict from session state and writes it to the DB as a fallback in case the original `complete_session` call failed
+- **Skipped batch logging** — Batches skipped by condition (e.g. EL batch 4 collateral) are logged with `batch_outcome=skipped` and appear in reports with an explanation
+- **Tier 1 failure isolation** — When a Tier 1 rule fails, remaining T2/T3 rules in the same batch are marked `skipped` (not evaluated), preventing misleading penalty point accumulation in reports
+
 ---
 
 ## Customisation
@@ -447,4 +457,4 @@ Edit the value in the JSON config file. No code changes needed.
 
 ---
 
-*Version 1.0 — Rule-based eligibility engine. All verdicts are indicative only and subject to final document verification.*
+*Version 1.1 — Rule-based eligibility engine with session logging, report generation, address rules, and DB resilience improvements. All verdicts are indicative only and subject to final document verification.*

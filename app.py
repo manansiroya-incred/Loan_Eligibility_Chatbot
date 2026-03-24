@@ -30,6 +30,7 @@ from services.session_logger import (
     abandon_session as _abandon_session,
     complete_session as _complete_session_db,
     generate_session_report as _generate_report,
+    cleanup_orphaned_sessions as _cleanup_orphans,
 )
 from ui.components import (
     render_input,
@@ -102,6 +103,11 @@ def _init_state():
 _init_state()
 _init_logging_db()
 
+# Clean up orphaned sessions from previous runs (only once per app load)
+if "orphan_cleanup_done" not in st.session_state:
+    _cleanup_orphans()
+    st.session_state["orphan_cleanup_done"] = True
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Chat helpers
@@ -121,6 +127,45 @@ def _add_user_message(text: str, **meta):
 
 def _add_verdict(verdict_obj: dict):
     st.session_state["chat_history"].append({"role": "verdict", "verdict_obj": verdict_obj})
+
+
+def _ensure_verdict_persisted():
+    """
+    Last-resort persistence: if the verdict was shown on screen but
+    complete_session failed during compute_verdict, extract the verdict
+    from chat_history and write it to the DB now.
+    """
+    sid = st.session_state.get("session_id")
+    if not sid:
+        return
+    try:
+        # Check if the DB already has a verdict for this session
+        import sqlite3
+        from pathlib import Path
+        db_path = Path(__file__).parent / "data" / "sessions.db"
+        con = sqlite3.connect(str(db_path), timeout=10)
+        row = con.execute(
+            "SELECT final_verdict FROM sessions WHERE session_id=?", (sid,)
+        ).fetchone()
+        con.close()
+        if row and row[0] and row[0] != "abandoned":
+            return  # already persisted
+
+        # Extract verdict from chat history
+        for msg in reversed(st.session_state.get("chat_history", [])):
+            if msg.get("role") == "verdict":
+                v = msg["verdict_obj"]
+                _complete_session_db(
+                    sid, v["verdict"], v.get("total_penalty_points", 0),
+                    v.get("tier1_failure"),
+                )
+                # Generate report
+                report_path = Path(__file__).parent / "data" / "reports" / f"{sid}.md"
+                if not report_path.exists():
+                    _generate_report(sid)
+                return
+    except Exception as e:
+        print(f"[app] _ensure_verdict_persisted failed: {e}")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -412,11 +457,16 @@ with st.sidebar:
 
     # ── Start Over ───────────────────────────────────────────────────────
     if st.button("Start over", key="sidebar_new_chat", use_container_width=True):
+        # Persist verdict if session completed
+        _ensure_verdict_persisted()
         sid = st.session_state.get("session_id")
         if sid:
             try:
-                _abandon_session(sid)
-                _generate_report(sid)
+                _abandon_session(sid)  # no-op if verdict already exists
+                # Generate report if one doesn't exist yet
+                from pathlib import Path as _P
+                if not (_P(__file__).parent / "data" / "reports" / f"{sid}.md").exists():
+                    _generate_report(sid)
             except Exception:
                 pass
         for key in list(st.session_state.keys()):
@@ -605,6 +655,8 @@ elif stage in ("verdict", "ended"):
         st.caption(f"Session logged. Report: `data/reports/{sid}.md`")
     st.markdown("---")
     if st.button("Start a new check", key="restart"):
+        # Ensure verdict is persisted before clearing state
+        _ensure_verdict_persisted()
         for key in list(st.session_state.keys()):
             del st.session_state[key]
         st.rerun()

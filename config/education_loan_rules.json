@@ -2,7 +2,7 @@
   "loan_type": "education_loan",
   "product_limits": {
     "min_amount": 50000,
-    "max_amount": 5000000,
+    "max_amount": 20000000,
     "collateral_required_above": 15000000,
     "assumed_interest_rate_pa": 0.11
   },
