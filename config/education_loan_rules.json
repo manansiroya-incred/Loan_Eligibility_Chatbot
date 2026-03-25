@@ -33,7 +33,9 @@
     "max_course_duration_years": 7,
     "min_course_duration_years": 1,
     "min_address_duration_pass": "1_3_years",
-    "address_duration_borderline": "6_12_months"
+    "address_duration_borderline": "6_12_months",
+    "placement_guarantee_points": -1,
+    "no_support_non_premier_general_points": 1
   },
   "tier3_rules": {
     "large_loan_no_collateral_threshold": 15000000,

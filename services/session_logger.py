@@ -111,6 +111,12 @@ def init_db() -> None:
                 FOREIGN KEY (session_id) REFERENCES sessions(session_id)
             );
         """)
+        # V2 columns — safe migration (ALTER fails silently if column exists)
+        for col in ("gemini_verdict TEXT", "gemini_verdict_error TEXT"):
+            try:
+                con.execute(f"ALTER TABLE sessions ADD COLUMN {col}")
+            except Exception:
+                pass  # column already exists
         con.commit()
         con.close()
     except Exception as e:
@@ -139,6 +145,8 @@ def complete_session(
     final_verdict: str,
     total_penalty_points: int,
     tier1_failure_rule: str | None = None,
+    gemini_verdict_json: str | None = None,
+    gemini_verdict_error: str | None = None,
 ) -> None:
     """Mark session as complete. Retries once on failure since this is critical."""
     import time
@@ -147,8 +155,10 @@ def complete_session(
             con = _conn()
             con.execute(
                 "UPDATE sessions SET completed_at=?, final_verdict=?, "
-                "total_penalty_points=?, tier1_failure_rule=? WHERE session_id=?",
-                (_now(), final_verdict, total_penalty_points, tier1_failure_rule, session_id),
+                "total_penalty_points=?, tier1_failure_rule=?, "
+                "gemini_verdict=?, gemini_verdict_error=? WHERE session_id=?",
+                (_now(), final_verdict, total_penalty_points, tier1_failure_rule,
+                 gemini_verdict_json, gemini_verdict_error, session_id),
             )
             con.commit()
             con.close()
@@ -224,12 +234,17 @@ def log_answer(
     question_id: str,
     question_text: str,
     batch_number: int,
-    answer_value: str,
+    answer_value,
     answer_display: str,
     was_prefilled: int = 0,
     prefill_confirmed: int | None = None,
 ) -> None:
     try:
+        # Multi-select answers: store as JSON array string
+        if isinstance(answer_value, list):
+            stored_value = json.dumps(answer_value)
+        else:
+            stored_value = str(answer_value)
         con = _conn()
         con.execute(
             "INSERT INTO question_answers "
@@ -237,7 +252,7 @@ def log_answer(
             "answer_value, answer_display, was_prefilled, prefill_confirmed, answered_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (session_id, question_id, question_text, batch_number,
-             str(answer_value), answer_display, was_prefilled, prefill_confirmed, _now()),
+             stored_value, answer_display, was_prefilled, prefill_confirmed, _now()),
         )
         con.commit()
         con.close()
@@ -521,7 +536,8 @@ def generate_session_report(session_id: str) -> str | None:
                         outcome_icon = "⏭️ Skipped"
                     else:
                         outcome_icon = outcome
-                    pts_str = f"+{r['penalty_points']}" if r["penalty_points"] > 0 else "0"
+                    p = r["penalty_points"]
+                    pts_str = f"+{p}" if p > 0 else (f"\u2212{abs(p)}" if p < 0 else "0")
                     _w(f"| {r['rule_id']} | {r['rule_name']} | {inputs_str} | {outcome_icon} | {pts_str} |")
 
                 # Batch points summary
@@ -579,14 +595,16 @@ def generate_session_report(session_id: str) -> str | None:
                     _w("| Verdict threshold | 6+ points = Rejected |")
             _w("")
 
-            # Penalty breakdown (skip for T1 rejections — points are irrelevant)
-            penalised = [r for r in rules if r["penalty_points"] > 0]
+            # Penalty breakdown — includes negative-point rules (skip for T1 rejections)
+            penalised = [r for r in rules if r["penalty_points"] != 0]
             if penalised and not t1_rule:
                 _w("### Penalty Points Breakdown\n")
                 _w("| Rule | Rule Name | Points | Reason |")
                 _w("|---|---|---|---|")
                 for r in penalised:
-                    _w(f"| {r['rule_id']} | {r['rule_name']} | +{r['penalty_points']} | {r['outcome']} |")
+                    p = r["penalty_points"]
+                    p_str = f"+{p}" if p > 0 else f"\u2212{abs(p)}"
+                    _w(f"| {r['rule_id']} | {r['rule_name']} | {p_str} | {r['outcome']} |")
                 _w("")
 
             # Passed rules
@@ -602,6 +620,48 @@ def generate_session_report(session_id: str) -> str | None:
                 for r in skipped:
                     _w(f"- {r['rule_id']} — {r['rule_name']}")
                 _w("")
+
+        # ── V2 Gemini Assessment (if present) ──────────────────────────
+        gemini_raw = session["gemini_verdict"] if "gemini_verdict" in session.keys() else None
+        if gemini_raw:
+            try:
+                gv = json.loads(gemini_raw)
+                _w("---\n")
+                _w("## V2 Gemini Assessment\n")
+                gv_verdict = (gv.get("verdict") or "N/A").upper().replace("_", " ")
+                _w(f"**Verdict:** {gv_verdict}  ")
+                _w(f"**Confidence:** {(gv.get('confidence') or 'N/A').capitalize()}  \n")
+                _w(f"**Reasoning:**  ")
+                _w(f"{gv.get('reasoning', 'N/A')}\n")
+                strengths = gv.get("key_strengths", [])
+                if strengths:
+                    _w("**Key strengths:**")
+                    for s in strengths:
+                        _w(f"- {s}")
+                    _w("")
+                concerns = gv.get("key_concerns", [])
+                if concerns:
+                    _w("**Key concerns:**")
+                    for c in concerns:
+                        _w(f"- {c}")
+                    _w("")
+                agrees = gv.get("agreement_with_rules_engine", True)
+                _w(f"**Agreement with rules engine:** {'Yes' if agrees else 'No'}  ")
+                if not agrees:
+                    _w(f"**Disagreement explanation:** {gv.get('disagreement_explanation', 'N/A')}  ")
+                missed = gv.get("factors_rules_engine_missed", [])
+                if missed:
+                    _w("\n**Factors rules engine missed:**")
+                    for m in missed:
+                        _w(f"- {m}")
+                overcounted = gv.get("factors_rules_engine_overcounted", [])
+                if overcounted:
+                    _w("\n**Factors rules engine overcounted:**")
+                    for o in overcounted:
+                        _w(f"- {o}")
+                _w("")
+            except (json.JSONDecodeError, TypeError):
+                pass  # malformed gemini_verdict — skip section
 
         # ── Save report ──────────────────────────────────────────────────
         _REPORTS_DIR.mkdir(parents=True, exist_ok=True)

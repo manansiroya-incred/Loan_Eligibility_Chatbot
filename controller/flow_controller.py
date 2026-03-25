@@ -89,10 +89,10 @@ PL_BATCH_RULES: dict[int, list[str]] = {
         "PL-T2-04", "PL-T2-05", "PL-T2-06", "PL-T2-07", "PL-T2-14",
         "PL-T3-05",
     ],
-    3: ["PL-T2-11"],
+    3: ["PL-T2-11", "PL-T2-17"],
     4: [
         "PL-T1-05", "PL-T1-06", "PL-T1-07", "PL-T1-ITR",
-        "PL-T2-03", "PL-T3-03", "PL-T3-04",
+        "PL-T2-03", "PL-T2-18", "PL-T3-03", "PL-T3-04",
     ],
     5: [
         "PL-T2-01", "PL-T2-02", "PL-T2-08", "PL-T2-09",
@@ -106,7 +106,7 @@ PL_BATCH_RULES: dict[int, list[str]] = {
 EL_BATCH_RULES: dict[int, list[str]] = {
     0: ["EL-T1-06", "EL-T1-07"],
     1: ["EL-T1-01", "EL-T1-02", "EL-T1-03"],
-    2: ["EL-T2-05", "EL-T2-06", "EL-T2-07", "EL-T2-09", "EL-T2-11"],
+    2: ["EL-T2-05", "EL-T2-06", "EL-T2-07", "EL-T2-09", "EL-T2-11", "EL-T2-16"],
     3: ["EL-T1-04", "EL-T1-05", "EL-T2-04", "EL-T2-10", "EL-T2-15", "EL-T3-05", "EL-T3-07"],
     4: ["EL-T2-08"],  # Only collateral-required rule; T3 rules moved to batch 5
     5: [
@@ -152,6 +152,8 @@ RULE_DESCRIPTIONS: dict[str, str] = {
     "PL-T2-14": "Employer / business category risk",
     "PL-T2-15": "Name consistency across uploaded documents",
     "PL-T2-16": "Residency stability (time at current address)",
+    "PL-T2-17": "Existing loan composition risk (secured vs unsecured)",
+    "PL-T2-18": "Recent overdue payment history (last 2 years)",
     "PL-T3-01": "Rented + dependants >= 2 + income < ₹35,000",
     "PL-T3-02": "Self-employed + vintage < 3 years + loan > ₹10,00,000",
     "PL-T3-03": "Loan > ₹15,00,000 + CIBIL < 720",
@@ -185,6 +187,7 @@ RULE_DESCRIPTIONS: dict[str, str] = {
     "EL-T2-13": "Co-applicant EMI bounce history",
     "EL-T2-14": "Co-applicant name consistency across documents",
     "EL-T2-15": "Co-applicant residency stability",
+    "EL-T2-16": "Post-degree repayment support (placement/scholarship)",
     "EL-T3-01": "Large loan + no collateral + lower-tier institution",
     "EL-T3-02": "Co-applicant income < ₹35,000 + loan > ₹10,00,000",
     "EL-T3-03": "Abroad + loan > ₹20,00,000 + no collateral",
@@ -363,6 +366,8 @@ def _build_rule_inputs(rule_id: str, data: dict) -> dict:
         "PL-T2-14": lambda: {"employer_category": d.get("employer_category") or d.get("business_category")},
         "PL-T2-15": lambda: {"_doc_names": d.get("_doc_names", [])},
         "PL-T2-16": lambda: {"address_duration": d.get("address_duration")},
+        "PL-T2-17": lambda: {"existing_loan_types": d.get("existing_loan_types", [])},
+        "PL-T2-18": lambda: {"recent_overdue_history": d.get("recent_overdue_history")},
         "PL-T3-01": lambda: {"residence_type": d.get("residence_type"), "dependants": d.get("dependants"), "income": _pl_income(d)},
         "PL-T3-02": lambda: {"employment_type": d.get("employment_type"), "business_vintage": d.get("business_vintage"), "loan_amount": d.get("loan_amount")},
         "PL-T3-03": lambda: {"loan_amount": d.get("loan_amount"), "cibil_score": d.get("cibil_score")},
@@ -395,6 +400,7 @@ def _build_rule_inputs(rule_id: str, data: dict) -> dict:
         "EL-T2-13": lambda: {"co_emi_bounce": co.get("emi_bounce_history")},
         "EL-T2-14": lambda: {"co_doc_names": co.get("_doc_names", [])},
         "EL-T2-15": lambda: {"co_address_duration": co.get("address_duration")},
+        "EL-T2-16": lambda: {"student_employment_context": st_.get("student_employment_context", []), "institution_category": st_.get("institution_category"), "course_type": st_.get("course_type")},
         "EL-T3-01": lambda: {"loan_amount": d.get("loan_amount"), "collateral": co.get("collateral_offered"), "institution": st_.get("institution_category")},
         "EL-T3-02": lambda: {"co_income": co.get("net_monthly_income"), "loan_amount": d.get("loan_amount")},
         "EL-T3-03": lambda: {"destination": st_.get("study_destination"), "loan_amount": d.get("loan_amount"), "collateral": co.get("collateral_offered")},
@@ -694,14 +700,37 @@ def compute_verdict(loan_type: str, all_rule_results: list, applicant_data: dict
     config = get_config(loan_type)
     verdict_obj = compute_final_verdict(all_rule_results, config, MESSAGES, loan_type)
 
+    # V2: Gemini verdict (only when V2 toggle is active)
+    if applicant_data and applicant_data.get("_version") == "v2":
+        try:
+            from services.gemini_verdict import get_gemini_verdict
+            gemini_result = get_gemini_verdict(
+                applicant_data, all_rule_results, loan_type, config, MESSAGES
+            )
+            verdict_obj["gemini_verdict"] = gemini_result
+        except Exception as e:
+            print(f"[flow_controller] V2 Gemini verdict failed: {e}")
+            verdict_obj["gemini_verdict"] = {"verdict": None, "error": str(e)}
+
     # Log verdict + generate report
+    gemini_json = None
+    gemini_error = None
+    gv = verdict_obj.get("gemini_verdict")
+    if gv:
+        if gv.get("verdict"):
+            gemini_json = json.dumps(gv)
+        else:
+            gemini_error = gv.get("error", "Unknown error")
+
     if applicant_data:
         try:
             sid = _sid(applicant_data)
             if sid:
                 v = verdict_obj
                 _db_complete(sid, v["verdict"], v["total_penalty_points"],
-                             v.get("tier1_failure"))
+                             v.get("tier1_failure"),
+                             gemini_verdict_json=gemini_json,
+                             gemini_verdict_error=gemini_error)
                 _db_update_batch_outcome(sid, "verdict_reached")
                 report_path = _db_report(sid)
                 verdict_obj["_report_path"] = report_path

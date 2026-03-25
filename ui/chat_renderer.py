@@ -105,27 +105,23 @@ def _render_user_bubble(text: str):
 # Verdict card
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _render_verdict_card(verdict_obj: dict):
-    """Render the final eligibility verdict as a styled card."""
+def _badge_html(verdict: str) -> tuple[str, str]:
+    """Return (badge_class, badge_text) for a verdict."""
+    cls = {"approved": "verdict-approved", "manual_review": "verdict-review",
+           "rejected": "verdict-rejected"}.get(verdict, "verdict-rejected")
+    txt = {"approved": "ELIGIBLE", "manual_review": "UNDER REVIEW",
+           "rejected": "NOT ELIGIBLE"}.get(verdict, "NOT ELIGIBLE")
+    return cls, txt
+
+
+def _render_v1_card_html(verdict_obj: dict) -> str:
+    """Build the HTML for the V1 verdict panel (used standalone or in side-by-side)."""
     verdict = verdict_obj.get("verdict", "rejected")
     points = verdict_obj.get("total_penalty_points", 0)
     main_msg = verdict_obj.get("main_message", "")
-    # failed_rules_summary now contains human-readable reason strings
     reasons = verdict_obj.get("failed_rules_summary", [])
+    badge_class, badge_text = _badge_html(verdict)
 
-    badge_class = {
-        "approved": "verdict-approved",
-        "manual_review": "verdict-review",
-        "rejected": "verdict-rejected",
-    }.get(verdict, "verdict-rejected")
-
-    badge_text = {
-        "approved": "ELIGIBLE",
-        "manual_review": "UNDER REVIEW",
-        "rejected": "NOT ELIGIBLE",
-    }.get(verdict, "NOT ELIGIBLE")
-
-    # Build human-readable reasons list — only for non-approved verdicts
     reasons_html = ""
     if verdict != "approved" and reasons:
         readable = [r for r in reasons if not r.startswith(("PL-", "EL-"))]
@@ -140,17 +136,110 @@ def _render_verdict_card(verdict_obj: dict):
             f'Assessment score: {points} penalty point{"s" if points != 1 else ""}</div>'
         )
 
+    return f"""
+        <span class="verdict-badge {badge_class}">{badge_text}</span>
+        <div class="verdict-message">{main_msg}</div>
+        {reasons_html}
+        {points_html}
+    """
+
+
+def _render_v2_panel_html(gv: dict) -> str:
+    """Build the HTML for the V2 Gemini verdict panel."""
+    verdict = gv.get("verdict", "manual_review")
+    badge_class, badge_text = _badge_html(verdict)
+    confidence = (gv.get("confidence") or "medium").capitalize()
+
+    conf_class = {"High": "conf-high", "Medium": "conf-medium", "Low": "conf-low"}.get(confidence, "conf-medium")
+
+    reasoning = gv.get("reasoning", "No reasoning provided.")
+
+    strengths_html = ""
+    strengths = gv.get("key_strengths", [])
+    if strengths:
+        items = "".join(f"<li>{s}</li>" for s in strengths)
+        strengths_html = f'<div class="gemini-strengths"><strong>Strengths:</strong><ul>{items}</ul></div>'
+
+    concerns_html = ""
+    concerns = gv.get("key_concerns", [])
+    if concerns:
+        items = "".join(f"<li>{c}</li>" for c in concerns)
+        concerns_html = f'<div class="gemini-concerns"><strong>Concerns:</strong><ul>{items}</ul></div>'
+
+    return f"""
+        <span class="verdict-badge {badge_class}">{badge_text}</span>
+        <span class="gemini-confidence {conf_class}">{confidence} confidence</span>
+        <div class="verdict-message" style="margin-top:0.75rem;">{reasoning}</div>
+        {strengths_html}
+        {concerns_html}
+    """
+
+
+def _render_verdict_card(verdict_obj: dict):
+    """Render the final eligibility verdict. Shows side-by-side panels when V2 is active."""
+    gemini = verdict_obj.get("gemini_verdict")
+    has_v2 = gemini and gemini.get("verdict") is not None
+
+    if not has_v2:
+        # V1-only: single card (original behaviour)
+        v1_html = _render_v1_card_html(verdict_obj)
+        st.markdown(f'<div class="verdict-card">{v1_html}</div>', unsafe_allow_html=True)
+        return
+
+    # V2 active: side-by-side comparison
+    v1_verdict = verdict_obj.get("verdict", "rejected")
+    v2_verdict = gemini.get("verdict", "manual_review")
+    agree = v1_verdict == v2_verdict
+
+    # Agreement indicator
+    if agree:
+        indicator = '<div class="verdict-agreement">&#9989; Both assessments agree</div>'
+    else:
+        indicator = '<div class="verdict-disagreement">&#9888;&#65039; Assessments differ &mdash; see details below</div>'
+
+    v1_html = _render_v1_card_html(verdict_obj)
+    v2_html = _render_v2_panel_html(gemini)
+
     st.markdown(
         f"""
-        <div class="verdict-card">
-            <span class="verdict-badge {badge_class}">{badge_text}</span>
-            <div class="verdict-message">{main_msg}</div>
-            {reasons_html}
-            {points_html}
+        {indicator}
+        <div class="verdict-comparison">
+            <div class="verdict-panel">
+                <div class="panel-header">V1 Rule-based</div>
+                {v1_html}
+            </div>
+            <div class="verdict-panel">
+                <div class="panel-header">V2 Gemini Assessment</div>
+                {v2_html}
+            </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
+
+    # Disagreement details section
+    if not agree:
+        overcounted = gemini.get("factors_rules_engine_overcounted", [])
+        missed = gemini.get("factors_rules_engine_missed", [])
+        explanation = gemini.get("disagreement_explanation", "")
+
+        details_items = ""
+        if overcounted:
+            details_items += "<strong>V1 penalised, but Gemini considers acceptable:</strong><ul>"
+            details_items += "".join(f"<li>{o}</li>" for o in overcounted)
+            details_items += "</ul>"
+        if missed:
+            details_items += "<strong>V1 missed, but Gemini flagged:</strong><ul>"
+            details_items += "".join(f"<li>{m}</li>" for m in missed)
+            details_items += "</ul>"
+        if explanation:
+            details_items += f"<p><strong>Key factor:</strong> {explanation}</p>"
+
+        if details_items:
+            st.markdown(
+                f'<div class="disagreement-details">{details_items}</div>',
+                unsafe_allow_html=True,
+            )
 
 
 # ─────────────────────────────────────────────────────────────────────────────

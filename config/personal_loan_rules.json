@@ -36,7 +36,13 @@
     "max_credit_card_utilisation": 0.75,
     "utilisation_borderline": 0.90,
     "min_address_duration_pass": "1_3_years",
-    "address_duration_borderline": "6_12_months"
+    "address_duration_borderline": "6_12_months",
+    "loan_composition_unsecured_only_points": 2,
+    "loan_composition_mixed_points": 1,
+    "overdue_once_old_points": 1,
+    "overdue_once_recent_points": 2,
+    "overdue_multiple_points": 2,
+    "overdue_not_sure_points": 1
   },
   "tier3_rules": {
     "rented_dependants_income_threshold": 35000,

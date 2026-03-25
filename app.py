@@ -305,10 +305,12 @@ def _process_pending_answer():
             st.session_state["applicant_data"]["co_applicant"] = {}
         # Start logging session
         sid = str(uuid.uuid4())
+        version = "v2" if st.session_state.get("v2_toggle", False) else "v1"
         st.session_state["session_id"] = sid
         st.session_state["applicant_data"]["_session_id"] = sid
+        st.session_state["applicant_data"]["_version"] = version
         try:
-            _start_session(sid, answer, "v1")
+            _start_session(sid, answer, version)
         except Exception:
             pass
         event = start_opening_batch(answer, st.session_state["applicant_data"])
@@ -477,10 +479,11 @@ with st.sidebar:
     st.markdown("")
     v2_col1, v2_col2 = st.columns([3, 1])
     with v2_col1:
-        st.caption("V1 Rule-based")
+        v2_active = st.session_state.get("v2_toggle", False)
+        st.caption("V2 Gemini-assisted" if v2_active else "V1 Rule-based")
     with v2_col2:
-        st.toggle("V2", value=False, disabled=True, key="v2_toggle",
-                  help="Gemini-assisted verdict (coming soon)")
+        st.toggle("V2", value=False, disabled=False, key="v2_toggle",
+                  help="Enable Gemini LLM assessment alongside rule-based verdict")
 
     # ── Session ID ────────────────────────────────────────────────────────
     _sidebar_sid = st.session_state.get("session_id")
@@ -512,6 +515,8 @@ with st.sidebar:
         batch_label = st.session_state.get("progress_label", "")
 
         st.markdown(f"**Loan type:** {loan_label}")
+        if st.session_state.get("applicant_data", {}).get("_version") == "v2":
+            st.info("V2 mode — Gemini will also evaluate after all questions", icon="🤖")
         if stage in _ACTIVE_STAGES and batch >= 1:
             st.progress(batch / total)
             st.caption(f"Step {batch} of {total}" + (f" — {batch_label}" if batch_label else ""))
@@ -649,6 +654,52 @@ elif st.session_state.get("tenure_suggestion_pending"):
     )
 
 elif stage in ("verdict", "ended"):
+    # Show improvement plan for rejected/manual_review V2 sessions
+    _app_data = st.session_state.get("applicant_data", {})
+    if _app_data.get("_version") == "v2" and "improvement_plan" not in st.session_state:
+        # Check if the verdict warrants an improvement plan
+        for _msg in reversed(st.session_state.get("chat_history", [])):
+            if _msg.get("role") == "verdict":
+                _vobj = _msg["verdict_obj"]
+                if _vobj.get("verdict") in ("rejected", "manual_review"):
+                    try:
+                        from services.gemini_verdict import get_improvement_plan
+                        _failed = [r for r in _vobj.get("rule_results", [])
+                                   if r.get("penalty_points", 0) > 0 or r.get("outcome") == "fail"]
+                        _plan = get_improvement_plan(
+                            _app_data, _failed,
+                            st.session_state.get("loan_type", "personal_loan"),
+                            {},  # config not critical for improvement plan
+                        )
+                        st.session_state["improvement_plan"] = _plan
+                    except Exception:
+                        st.session_state["improvement_plan"] = None
+                else:
+                    st.session_state["improvement_plan"] = None
+                break
+
+    _imp_plan = st.session_state.get("improvement_plan")
+    if _imp_plan and not _imp_plan.get("error"):
+        with st.expander("What can I do to become eligible?", expanded=False):
+            summary = _imp_plan.get("summary", "")
+            if summary:
+                st.markdown(summary)
+            timeline = _imp_plan.get("estimated_reapply_timeline", "")
+            if timeline:
+                st.info(f"Estimated time to reapply: **{timeline}**")
+            improvements = _imp_plan.get("improvements", [])
+            for imp in improvements:
+                st.markdown(
+                    f'<div class="improvement-item">'
+                    f'<div class="area">{imp.get("area", "")}</div>'
+                    f'<div class="detail"><strong>Current:</strong> {imp.get("current", "")}</div>'
+                    f'<div class="detail"><strong>Needed:</strong> {imp.get("needed", "")}</div>'
+                    f'<div class="detail"><strong>Suggestion:</strong> {imp.get("suggestion", "")}</div>'
+                    f'<div class="detail"><strong>Timeline:</strong> {imp.get("timeline", "")}</div>'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
+
     # Show report path if available
     sid = st.session_state.get("session_id")
     if sid:

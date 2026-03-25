@@ -61,6 +61,14 @@ def format_user_answer(question: dict, value) -> str:
     if itype == "yes_no":
         return "Yes" if value is True else "No"
 
+    if itype == "multi_select":
+        options = question.get("options", [])
+        label_map = {opt["value"]: opt["label"] for opt in options}
+        if isinstance(value, list):
+            labels = [label_map.get(v, v) for v in value]
+            return ", ".join(labels) if labels else "None selected"
+        return str(value)
+
     if itype in ("single_select", "dropdown"):
         options = question.get("options", [])
         for opt in options:
@@ -187,6 +195,36 @@ def render_single_select(question: dict):
                 args=(opt["value"],),
                 use_container_width=True,
             )
+
+
+def render_multi_select(question: dict):
+    """Render checkboxes for multi-select. Submit button sends list of selected values."""
+    q = question
+    options = q.get("options", [])
+
+    # Use two columns for checkboxes
+    cols = st.columns(2)
+    for idx, opt in enumerate(options):
+        with cols[idx % 2]:
+            st.checkbox(
+                opt["label"],
+                key=f"ms_{q['id']}_{opt['value']}",
+                value=False,
+            )
+
+    def _on_multi_submit():
+        selected = []
+        for opt in options:
+            if st.session_state.get(f"ms_{q['id']}_{opt['value']}", False):
+                selected.append(opt["value"])
+        _submit_answer(selected if selected else [])
+
+    st.button(
+        "Confirm selection",
+        key=f"ms_btn_{q['id']}",
+        on_click=_on_multi_submit,
+        use_container_width=True,
+    )
 
 
 def render_dropdown(question: dict):
@@ -332,6 +370,7 @@ _RENDERERS = {
     "number_currency": render_number_currency,
     "date_picker": render_date_picker,
     "single_select": render_single_select,
+    "multi_select": render_multi_select,
     "dropdown": render_dropdown,
     "yes_no": render_yes_no,
 }

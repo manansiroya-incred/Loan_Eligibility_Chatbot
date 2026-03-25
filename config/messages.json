@@ -43,7 +43,9 @@
       "PL-T3-06": "High existing obligations combined with renting and not owning any property increases the overall risk.",
       "PL-T3-07": "The loan tenure extends significantly beyond the typical working age.",
       "PL-T2-15": "The name or address details across your uploaded documents do not appear to match.",
-      "PL-T2-16": "Living at your current address for less than a year is a residency stability concern."
+      "PL-T2-16": "Living at your current address for less than a year is a residency stability concern.",
+      "PL-T2-17": "Your existing loans are predominantly unsecured (personal loans or credit card EMIs), which indicates higher debt risk.",
+      "PL-T2-18": "Recent overdue payment history on your credit record raises repayment concerns."
     }
   },
   "education_loan": {
@@ -86,7 +88,8 @@
       "EL-T3-06": "The co-applicant's existing obligations are high and no collateral has been offered.",
       "EL-T3-07": "The combination of multiple dependants, a modest income, and high existing obligations increases the overall risk.",
       "EL-T2-14": "The name or address details across the co-applicant's uploaded documents do not appear to match.",
-      "EL-T2-15": "The co-applicant has lived at their current address for less than a year, which is a residency stability concern."
+      "EL-T2-15": "The co-applicant has lived at their current address for less than a year, which is a residency stability concern.",
+      "EL-T2-16": "The student has no placement guarantee, scholarship, or prior work experience to support post-degree repayment."
     }
   }
 }

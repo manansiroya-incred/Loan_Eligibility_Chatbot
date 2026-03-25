@@ -324,6 +324,112 @@ div[data-testid="stButton"] button[kind="secondary"]:hover {
     margin-bottom: 0.35rem;
 }
 
+/* ── V2 Side-by-side verdict comparison ───────────────────────────────── */
+
+.verdict-comparison {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.2rem;
+    margin: 0.75rem 0 1rem;
+}
+
+.verdict-panel {
+    background: var(--incred-card-bg);
+    border-radius: 14px;
+    padding: 1.3rem;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+}
+
+.panel-header {
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--incred-text-muted);
+    margin-bottom: 0.75rem;
+    padding-bottom: 0.4rem;
+    border-bottom: 1px solid var(--incred-border);
+}
+
+.verdict-agreement {
+    text-align: center;
+    padding: 0.5rem;
+    background: #D4EDDA;
+    color: #155724;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    margin: 0.5rem 0;
+}
+
+.verdict-disagreement {
+    text-align: center;
+    padding: 0.5rem;
+    background: #FFF3CD;
+    color: #856404;
+    border-radius: 8px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    margin: 0.5rem 0;
+}
+
+.gemini-confidence {
+    display: inline-block;
+    font-size: 0.72rem;
+    padding: 0.2rem 0.6rem;
+    border-radius: 12px;
+    margin-left: 0.5rem;
+    font-weight: 600;
+    vertical-align: middle;
+}
+.conf-high   { background: #D4EDDA; color: #155724; }
+.conf-medium { background: #FFF3CD; color: #856404; }
+.conf-low    { background: #F8D7DA; color: #721C24; }
+
+.gemini-strengths {
+    margin-top: 0.75rem;
+    font-size: 0.88rem;
+}
+.gemini-strengths ul { padding-left: 1.2rem; margin: 0.3rem 0; }
+.gemini-strengths li { color: #155724; margin-bottom: 0.25rem; }
+
+.gemini-concerns {
+    margin-top: 0.5rem;
+    font-size: 0.88rem;
+}
+.gemini-concerns ul { padding-left: 1.2rem; margin: 0.3rem 0; }
+.gemini-concerns li { color: #856404; margin-bottom: 0.25rem; }
+
+.disagreement-details {
+    background: #FFF9E6;
+    border: 1px solid #FFE082;
+    border-radius: 12px;
+    padding: 1rem 1.3rem;
+    margin: 0.75rem 0 1rem;
+    font-size: 0.9rem;
+    line-height: 1.6;
+}
+.disagreement-details ul { padding-left: 1.2rem; margin: 0.3rem 0; }
+.disagreement-details li { margin-bottom: 0.25rem; }
+
+/* ── Improvement plan section ────────────────────────────────────────── */
+.improvement-section {
+    background: var(--incred-card-bg);
+    border-radius: 14px;
+    padding: 1.3rem;
+    margin: 1rem 0;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+}
+
+.improvement-item {
+    border-left: 3px solid var(--incred-primary);
+    padding: 0.5rem 0 0.5rem 1rem;
+    margin-bottom: 0.75rem;
+}
+
+.improvement-item .area { font-weight: 600; color: var(--incred-primary); }
+.improvement-item .detail { font-size: 0.88rem; color: var(--incred-text-muted); margin-top: 0.2rem; }
+
 /* ── Input panel (pinned bottom) ──────────────────────────────────────── */
 .input-panel {
     position: fixed;

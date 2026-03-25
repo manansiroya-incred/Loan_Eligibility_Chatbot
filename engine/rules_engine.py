@@ -546,6 +546,41 @@ def _check_pl_t2_16(data: dict, config: dict) -> dict:
     return _result("PL-T2-16", 2, "fail", pts["tier2_fail"])
 
 
+def _check_pl_t2_17(data: dict, config: dict) -> dict:
+    """Existing loan composition: all secured = 0, mixed = +1, all unsecured = +2."""
+    loan_types = data.get("existing_loan_types", [])
+    if not loan_types:
+        return _skip("PL-T2-17")
+    pts = config["penalty_points"]
+    secured = {"home_loan", "car_loan", "education_loan", "business_loan"}
+    unsecured = {"personal_loan", "credit_card_emi"}
+    has_unsecured = any(t in unsecured for t in loan_types)
+    typed = [t for t in loan_types if t != "other"]
+    all_unsecured = typed and all(t in unsecured for t in typed)
+    if all_unsecured:
+        return _result("PL-T2-17", 2, "fail", pts["tier2_fail"])
+    if has_unsecured:
+        return _result("PL-T2-17", 2, "borderline", pts["tier2_borderline"])
+    return _result("PL-T2-17", 2, "pass", 0)
+
+
+def _check_pl_t2_18(data: dict, config: dict) -> dict:
+    """Recent overdue payment history (30+ days overdue in last 2 years)."""
+    history = data.get("recent_overdue_history")
+    if not history:
+        return _skip("PL-T2-18")
+    t2 = config["tier2_rules"]
+    mapping = {
+        "no_overdue": ("pass", 0),
+        "once_over_12m": ("borderline", t2.get("overdue_once_old_points", 1)),
+        "once_within_12m": ("fail", t2.get("overdue_once_recent_points", 2)),
+        "more_than_once": ("fail", t2.get("overdue_multiple_points", 2)),
+        "not_sure": ("borderline", t2.get("overdue_not_sure_points", 1)),
+    }
+    outcome, points = mapping.get(history, ("pass", 0))
+    return _result("PL-T2-18", 2, outcome, points)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # EDUCATION LOAN — TIER 1 RULES
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1040,6 +1075,31 @@ def _check_el_t2_15(data: dict, config: dict) -> dict:
     return _result("EL-T2-15", 2, "fail", pts["tier2_fail"])
 
 
+def _check_el_t2_16(data: dict, config: dict) -> dict:
+    """Post-degree repayment support. Can award NEGATIVE points (-1) for strong signals."""
+    student = _d_student(data)
+    context = student.get("student_employment_context", [])
+    if not context:
+        return _skip("EL-T2-16")
+    t2 = config["tier2_rules"]
+    strong = {"placement_guarantee", "family_business"}
+    has_strong = any(s in strong for s in context)
+    has_scholarship = "scholarship_25pct" in context
+    has_none = "none_of_above" in context
+
+    if has_strong or has_scholarship:
+        pts = t2.get("placement_guarantee_points", -1)
+        return _result("EL-T2-16", 2, "pass", pts)
+
+    inst = student.get("institution_category", "")
+    course = student.get("course_type", "")
+    non_premier = inst not in ("premier", "government", "top_private")
+    general = course in ("general_degree",)
+    if has_none and non_premier and general:
+        return _result("EL-T2-16", 2, "borderline", t2.get("no_support_non_premier_general_points", 1))
+    return _result("EL-T2-16", 2, "pass", 0)
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # DISPATCH TABLE
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1075,6 +1135,8 @@ RULE_DISPATCH = {
     "PL-T2-14": _check_pl_t2_14,
     "PL-T2-15": _check_pl_t2_15,
     "PL-T2-16": _check_pl_t2_16,
+    "PL-T2-17": _check_pl_t2_17,
+    "PL-T2-18": _check_pl_t2_18,
     # Personal Loan — Tier 3
     "PL-T3-01": _check_pl_t3_01,
     "PL-T3-02": _check_pl_t3_02,
@@ -1111,6 +1173,7 @@ RULE_DISPATCH = {
     "EL-T2-13": _check_el_t2_13,
     "EL-T2-14": _check_el_t2_14,
     "EL-T2-15": _check_el_t2_15,
+    "EL-T2-16": _check_el_t2_16,
     # Education Loan — Tier 3
     "EL-T3-01": _check_el_t3_01,
     "EL-T3-02": _check_el_t3_02,
@@ -1182,6 +1245,7 @@ def compute_final_verdict(rule_results: list, config: dict, messages: dict, loan
     Returns a VerdictObject dict.
     """
     total_points = sum(r["penalty_points"] for r in rule_results)
+    total_points = max(0, total_points)  # Negative points cannot push below zero
     thresholds = config["verdict_thresholds"]
     loan_messages = messages.get(loan_type, {})
 
